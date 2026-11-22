@@ -1,0 +1,38 @@
+
+export interface Course {
+  id: number;
+  title: string;
+  description: string | null;
+  coverUrl: string | null;
+  modules: CourseModule[];
+}
+
+export interface CourseModule {
+  id: number;
+  title: string;
+  sortOrder: number;
+  lessons: Lesson[];
+  materials: ModuleMaterial[];
+  childModules: CourseModule[];
+}
+
+export interface Lesson {
+  id: number;
+  title: string;
+  sortOrder: number;
+  driveFileId: string;
+  mimeType: string | null;
+  subtitleDriveFileId: string | null;
+  durationSeconds: number | null;
+  positionSeconds: number;
+  completed: boolean;
+}
+
+export interface ModuleMaterial {
+  id: number;
+  title: string;
+  sortOrder: number;
+  driveFileId: string;
+  mimeType: string | null;
+  webViewLink: string | null;
+}
