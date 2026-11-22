@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -25,6 +25,22 @@ interface ModuleTreeProps {
   onSelectLesson: (lesson: Lesson) => void;
 }
 
+function containsLesson(
+  module: CourseModule,
+  lessonId?: number | null
+): boolean {
+  if (!lessonId) {
+    return false;
+  }
+
+  return (
+    module.lessons.some(lesson => lesson.id === lessonId) ||
+    module.childModules.some(child =>
+      containsLesson(child, lessonId)
+    )
+  );
+}
+
 export default function ModuleTree({
   module,
   level = 0,
@@ -33,6 +49,29 @@ export default function ModuleTree({
   onSelectLesson
 }: ModuleTreeProps) {
   const [expanded, setExpanded] = useState(level === 0);
+  const selectedLessonRef = useRef<HTMLButtonElement>(null);
+  const hasSelectedLesson = containsLesson(module, selectedLessonId);
+
+  useEffect(() => {
+    if (hasSelectedLesson) {
+      setExpanded(true);
+    }
+  }, [hasSelectedLesson, selectedLessonId]);
+
+  useEffect(() => {
+    if (selectedLessonId === undefined || selectedLessonId === null) {
+      return;
+    }
+
+    const timeout = setTimeout(() => {
+      selectedLessonRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest"
+      });
+    }, 100);
+
+    return () => clearTimeout(timeout);
+  }, [selectedLessonId, expanded]);
 
   const hasContent =
     module.childModules.length > 0 ||
@@ -81,6 +120,7 @@ export default function ModuleTree({
                   }`}
                 style={{ paddingLeft: `${40 + level * 20}px` }}
                 onClick={() => onSelectLesson(lesson)}
+                ref={selectedLessonId === lesson.id ? selectedLessonRef : null}
               >
                 {completed ? (
                   <CheckCircle2 size={16} color="#22c55e" />
