@@ -1,19 +1,27 @@
-
 import { useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
   Folder,
   PlayCircle,
-  FileText
+  FileText,
+  CheckCircle2,
+  Clock3
 } from "lucide-react";
 
 import type { CourseModule, Lesson } from "../types/course";
+
+interface LessonProgressInfo {
+  positionSeconds: number;
+  durationSeconds: number | null;
+  completed: boolean;
+}
 
 interface ModuleTreeProps {
   module: CourseModule;
   level?: number;
   selectedLessonId?: number | null;
+  lessonProgress: Record<number, LessonProgressInfo>;
   onSelectLesson: (lesson: Lesson) => void;
 }
 
@@ -21,6 +29,7 @@ export default function ModuleTree({
   module,
   level = 0,
   selectedLessonId,
+  lessonProgress,
   onSelectLesson
 }: ModuleTreeProps) {
   const [expanded, setExpanded] = useState(level === 0);
@@ -50,19 +59,45 @@ export default function ModuleTree({
 
       {expanded && (
         <div className="module-tree-content">
-          {module.lessons.map(lesson => (
-            <button
-              key={lesson.id}
-              className={`module-tree-item lesson ${
-                selectedLessonId === lesson.id ? "selected" : ""
-              }`}
-              style={{ paddingLeft: `${40 + level * 20}px` }}
-              onClick={() => onSelectLesson(lesson)}
-            >
-              <PlayCircle size={16} />
-              <span>{lesson.title}</span>
-            </button>
-          ))}
+          {module.lessons.map(lesson => {
+            const progress = lessonProgress[lesson.id];
+
+            const completed = progress?.completed ?? lesson.completed;
+            const position = progress?.positionSeconds ?? lesson.positionSeconds;
+            const duration = progress?.durationSeconds ?? lesson.durationSeconds;
+
+            const inProgress =
+              !completed && position > 0;
+
+            const percentage =
+              duration && duration > 0
+                ? Math.min(100, Math.round((position / duration) * 100))
+                : 0;
+
+            return (
+              <button
+                key={lesson.id}
+                className={`module-tree-item lesson ${selectedLessonId === lesson.id ? "selected" : ""
+                  }`}
+                style={{ paddingLeft: `${40 + level * 20}px` }}
+                onClick={() => onSelectLesson(lesson)}
+              >
+                {completed ? (
+                  <CheckCircle2 size={16} color="#22c55e" />
+                ) : inProgress ? (
+                  <Clock3 size={16} color="#eab308" />
+                ) : (
+                  <PlayCircle size={16} color="#94a3b8" />
+                )}
+
+                <span>{lesson.title}</span>
+
+                {inProgress && (
+                  <small>{percentage}%</small>
+                )}
+              </button>
+            );
+          })}
 
           {module.materials.map(material => (
             <div
@@ -81,6 +116,7 @@ export default function ModuleTree({
               module={child}
               level={level + 1}
               selectedLessonId={selectedLessonId}
+              lessonProgress={lessonProgress}
               onSelectLesson={onSelectLesson}
             />
           ))}

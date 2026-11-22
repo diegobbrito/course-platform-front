@@ -11,13 +11,44 @@ import {
     updateLessonProgress
 } from "../services/courseService";
 
-import type { Course, Lesson } from "../types/course";
+import type { Course, CourseModule, Lesson } from "../types/course";
+
+interface LessonProgressInfo {
+    positionSeconds: number;
+    durationSeconds: number | null;
+    completed: boolean;
+}
+
+function buildLessonProgress(
+    modules: CourseModule[]
+): Record<number, LessonProgressInfo> {
+    const result: Record<number, LessonProgressInfo> = {};
+
+    function processModules(items: CourseModule[]) {
+        for (const module of items) {
+            for (const lesson of module.lessons) {
+                result[lesson.id] = {
+                    positionSeconds: lesson.positionSeconds,
+                    durationSeconds: lesson.durationSeconds,
+                    completed: lesson.completed
+                };
+            }
+
+            processModules(module.childModules);
+        }
+    }
+
+    processModules(modules);
+    return result;
+}
 
 export default function CoursePage() {
     const { id } = useParams<{ id: string }>();
 
     const [course, setCourse] = useState<Course | null>(null);
     const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
+    const [lessonProgress, setLessonProgress] =
+        useState<Record<number, LessonProgressInfo>>({});
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -42,6 +73,7 @@ export default function CoursePage() {
                 const data = await getCourseContent(Number(id));
 
                 setCourse(data);
+                setLessonProgress(buildLessonProgress(data.modules));
                 setApiOnline(true);
             } catch (err) {
                 setApiOnline(false);
@@ -75,7 +107,7 @@ export default function CoursePage() {
         loadDriveStatus();
     }, [id]);
 
-    // Consulta o progresso sempre que uma aula é selecionada.
+    // Consulta o progresso quando uma aula é selecionada.
     useEffect(() => {
         if (!selectedLesson) {
             return;
@@ -97,6 +129,15 @@ export default function CoursePage() {
 
                 setResumePosition(progress.positionSeconds);
                 lastSavedPosition.current = progress.positionSeconds;
+
+                setLessonProgress(previous => ({
+                    ...previous,
+                    [progress.lessonId]: {
+                        positionSeconds: progress.positionSeconds,
+                        durationSeconds: progress.durationSeconds,
+                        completed: progress.completed
+                    }
+                }));
             } catch (err) {
                 console.error("Erro ao carregar progresso:", err);
             }
@@ -109,14 +150,14 @@ export default function CoursePage() {
         };
     }, [selectedLesson?.id]);
 
-    // Posiciona o vídeo depois que os metadados e o progresso estiverem disponíveis.
+    // Retoma o vídeo depois de carregar os metadados.
     useEffect(() => {
         if (metadataLoaded && videoRef.current) {
             videoRef.current.currentTime = resumePosition;
         }
     }, [metadataLoaded, resumePosition]);
 
-    // Salva o progresso da aula.
+    // Salva o progresso e atualiza o indicador da árvore.
     async function saveProgress(
         video: HTMLVideoElement,
         lessonId: number,
@@ -138,13 +179,22 @@ export default function CoursePage() {
         }
 
         try {
-            await updateLessonProgress(lessonId, {
+            const saved = await updateLessonProgress(lessonId, {
                 positionSeconds: position,
                 durationSeconds: duration,
                 completed
             });
 
             lastSavedPosition.current = position;
+
+            setLessonProgress(previous => ({
+                ...previous,
+                [saved.lessonId]: {
+                    positionSeconds: saved.positionSeconds,
+                    durationSeconds: saved.durationSeconds,
+                    completed: saved.completed
+                }
+            }));
         } catch (err) {
             console.error("Erro ao salvar progresso:", err);
         }
@@ -247,11 +297,12 @@ export default function CoursePage() {
                                 </div>
 
                                 <section className="course-content">
-                                    {course.modules.map((module) => (
+                                    {course.modules.map(module => (
                                         <ModuleTree
                                             key={module.id}
                                             module={module}
                                             selectedLessonId={selectedLesson?.id}
+                                            lessonProgress={lessonProgress}
                                             onSelectLesson={setSelectedLesson}
                                         />
                                     ))}
