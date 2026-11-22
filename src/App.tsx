@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { BookOpen, CheckCircle2, ChevronRight, CirclePlay, Clock3, Cloud, Folder, GraduationCap, HardDrive, LayoutDashboard, Moon, Play, Plus, Search, Sun, Video } from 'lucide-react'
+import AppLayout from "./components/AppLayout";
 
 type Course = { id: number; title: string; description: string | null; driveFolderId: string | null; moduleCount: number; lessonCount: number }
 type DriveFolder = {
@@ -38,13 +39,18 @@ export default function App() {
   const [driveLoading, setDriveLoading] = useState(false)
   const [driveError, setDriveError] = useState('')
   const [showDriveExplorer, setShowDriveExplorer] = useState(false)
+  const [folderPath, setFolderPath] = useState<DriveFolder[]>([])
 
-  async function loadDriveFolders() {
+  async function loadDriveFolders(folderId?: string) {
     setDriveLoading(true)
     setDriveError('')
 
     try {
-      const response = await apiFetch('/google/folders')
+      const endpoint = folderId
+        ? `/google/folders/${folderId}/children`
+        : '/google/folders'
+
+      const response = await apiFetch(endpoint)
 
       if (!response.ok) {
         throw new Error('Não foi possível carregar as pastas do Google Drive.')
@@ -52,7 +58,6 @@ export default function App() {
 
       const folders: DriveFolder[] = await response.json()
       setDriveFolders(folders)
-
     } catch (error) {
       setDriveError(
         error instanceof Error
@@ -62,6 +67,19 @@ export default function App() {
     } finally {
       setDriveLoading(false)
     }
+  }
+
+  function openFolder(folder: DriveFolder) {
+    setFolderPath(current => [...current, folder])
+    loadDriveFolders(folder.id)
+  }
+
+  function goBackFolder() {
+    const newPath = folderPath.slice(0, -1)
+    setFolderPath(newPath)
+
+    const parentFolder = newPath[newPath.length - 1]
+    loadDriveFolders(parentFolder?.id)
   }
 
   useEffect(() => {
@@ -96,35 +114,14 @@ export default function App() {
     else alert('Não foi possível salvar. Verifique se o backend está em execução.')
   }
 
-  return <div className={dark ? 'app dark' : 'app light'}>
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-icon"><GraduationCap size={22} /></div><span>minha<span className="brand-accent">escola</span></span></div>
-      <div className="nav-label">MENU PRINCIPAL</div>
-      <a className="nav-item active"><LayoutDashboard size={18} /> Visão geral</a>
-      <a className="nav-item"><BookOpen size={18} /> Meus cursos</a>
-      <a className="nav-item"><Clock3 size={18} /> Histórico</a>
-      <div className="sidebar-bottom">
-        <div className="storage-card">
-          <div className="storage-icon"><Cloud size={17} /></div>
-          <div>
-            <strong>Google Drive</strong>
-            <small>
-              {driveConnected ? 'Conectado' : 'Não conectado'}
-            </small>
-          </div>
-          <span
-            className="status-dot"
-            style={{
-              background: driveConnected ? '#42c78b' : '#e5a64a'
-            }}
-          />
-        </div>
-        <div className="profile"><div className="avatar">D</div><div><strong>Minha biblioteca</strong><small>Ambiente local</small></div></div>
-      </div>
-    </aside>
-
-    <main className="main">
-      <header className="topbar"><div className="breadcrumb">Minha biblioteca <ChevronRight size={14} /> <strong>Visão geral</strong></div><div className="top-actions"><span className={apiOnline ? 'api-status online' : 'api-status'}><i /> {apiOnline ? 'Backend conectado' : 'Modo demonstração'}</span><button className="icon-btn" onClick={() => setDark(!dark)} aria-label="Alternar tema">{dark ? <Sun size={18} /> : <Moon size={18} />}</button><div className="avatar small">D</div></div></header>
+  return (
+    <AppLayout
+      dark={dark}
+      onToggleTheme={() => setDark(!dark)}
+      apiOnline={apiOnline}
+      driveConnected={driveConnected}
+      pageTitle="Visão geral"
+    >
       <section className="content">
         <div className="welcome"><div><div className="eyebrow">SUA JORNADA DE APRENDIZADO</div><h1>Continue aprendendo<span>.</span></h1><p>Todo conhecimento em um só lugar. No seu ritmo.</p></div><div className="welcome-art"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-icon"><GraduationCap size={42} /></div></div></div>
 
@@ -171,11 +168,24 @@ export default function App() {
             <div className="section-heading">
               <div>
                 <h2>Google Drive</h2>
-                <p>Pastas compartilhadas com você</p>
+                <p>
+                  {folderPath.length === 0
+                    ? 'Pastas compartilhadas com você'
+                    : folderPath.map(folder => folder.name).join(' / ')}
+                </p>
               </div>
-              <span className="course-count">
-                {driveFolders.length} pastas
-              </span>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                {folderPath.length > 0 && (
+                  <button className="outline-btn" onClick={goBackFolder}>
+                    Voltar
+                  </button>
+                )}
+
+                <span className="course-count">
+                  {driveFolders.length} pastas
+                </span>
+              </div>
             </div>
 
             {driveLoading && <p>Carregando pastas...</p>}
@@ -187,7 +197,12 @@ export default function App() {
             {!driveLoading && !driveError && (
               <div className="drive-folder-grid">
                 {driveFolders.map(folder => (
-                  <div className="drive-folder" key={folder.id}>
+                  <div
+                    className="drive-folder"
+                    key={folder.id}
+                    onClick={() => openFolder(folder)}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <Folder size={25} />
                     <div>
                       <strong>{folder.name}</strong>
@@ -204,9 +219,10 @@ export default function App() {
           </div>
         )}
       </section>
-    </main>
-    {showCreate && <div className="modal-backdrop" onClick={() => setShowCreate(false)}><form className="modal" onSubmit={createCourse} onClick={e => e.stopPropagation()}><button type="button" className="modal-close" onClick={() => setShowCreate(false)}>×</button><h2>Novo curso</h2><p>Cadastre um curso manualmente ou importe do Drive na próxima etapa.</p><label>Nome do curso<input required value={title} onChange={e => setTitle(e.target.value)} placeholder="Ex.: Java completo" /></label><label>Descrição<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Sobre este curso..." /></label><button className="primary-btn full" type="submit">Salvar curso</button></form></div>}
-  </div>
+
+      {showCreate && <div className="modal-backdrop" onClick={() => setShowCreate(false)}><form className="modal" onSubmit={createCourse} onClick={e => e.stopPropagation()}><button type="button" className="modal-close" onClick={() => setShowCreate(false)}>×</button><h2>Novo curso</h2><p>Cadastre um curso manualmente ou importe do Drive na próxima etapa.</p><label>Nome do curso<input required value={title} onChange={e => setTitle(e.target.value)} placeholder="Ex.: Java completo" /></label><label>Descrição<textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Sobre este curso..." /></label><button className="primary-btn full" type="submit">Salvar curso</button></form></div>}
+    </AppLayout>
+  )
 }
 function CodeGraphic() { return <div className="code-graphic"><span /><span /><span /><b>{'{ }'}</b></div> }
 function LayersGraphic() { return <div className="layers-graphic"><i /><i /><i /></div> }
