@@ -42,6 +42,17 @@ function buildLessonProgress(
     return result;
 }
 
+function flattenLessons(modules: CourseModule[]): Lesson[] {
+    const lessons: Lesson[] = [];
+
+    for (const module of modules) {
+        lessons.push(...module.lessons);
+        lessons.push(...flattenLessons(module.childModules));
+    }
+
+    return lessons;
+}
+
 export default function CoursePage() {
     const { id } = useParams<{ id: string }>();
 
@@ -62,6 +73,23 @@ export default function CoursePage() {
 
     const [resumePosition, setResumePosition] = useState(0);
     const [metadataLoaded, setMetadataLoaded] = useState(false);
+
+    const allLessons = course
+        ? flattenLessons(course.modules)
+        : [];
+
+    const currentLessonIndex = selectedLesson
+        ? allLessons.findIndex(lesson => lesson.id === selectedLesson.id)
+        : -1;
+
+    const previousLesson = currentLessonIndex > 0
+        ? allLessons[currentLessonIndex - 1]
+        : null;
+
+    const nextLesson = currentLessonIndex >= 0 &&
+        currentLessonIndex < allLessons.length - 1
+        ? allLessons[currentLessonIndex + 1]
+        : null;
 
     useEffect(() => {
         async function loadCourse() {
@@ -277,6 +305,36 @@ export default function CoursePage() {
                                         <div className="course-player-info">
                                             <span className="eyebrow">AULA SELECIONADA</span>
                                             <h2>{selectedLesson.title}</h2>
+
+                                            <div className="lesson-navigation">
+                                                <button
+                                                    type="button"
+                                                    disabled={!previousLesson}
+                                                    onClick={() => {
+                                                        if (previousLesson) {
+                                                            setSelectedLesson(previousLesson);
+                                                        }
+                                                    }}
+                                                >
+                                                    ← Aula anterior
+                                                </button>
+
+                                                <span>
+                                                    Aula {currentLessonIndex + 1} de {allLessons.length}
+                                                </span>
+
+                                                <button
+                                                    type="button"
+                                                    disabled={!nextLesson}
+                                                    onClick={() => {
+                                                        if (nextLesson) {
+                                                            setSelectedLesson(nextLesson);
+                                                        }
+                                                    }}
+                                                >
+                                                    Próxima aula →
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                 ) : (
