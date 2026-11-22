@@ -1,12 +1,17 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import { PlayCircle } from "lucide-react";
 
 import AppLayout from "../components/AppLayout";
 import ModuleTree from "../components/ModuleTree";
-import { getCourseContent } from "../services/courseService";
+import {
+    getCourseContent,
+    getLessonProgress,
+    updateLessonProgress
+} from "../services/courseService";
+
 import type { Course, Lesson } from "../types/course";
-import { PlayCircle } from "lucide-react";
 
 export default function CoursePage() {
     const { id } = useParams<{ id: string }>();
@@ -20,6 +25,12 @@ export default function CoursePage() {
     const [dark, setDark] = useState(true);
     const [apiOnline, setApiOnline] = useState(false);
     const [driveConnected, setDriveConnected] = useState(false);
+
+    const videoRef = useRef<HTMLVideoElement>(null);
+    const lastSavedPosition = useRef(0);
+
+    const [resumePosition, setResumePosition] = useState(0);
+    const [metadataLoaded, setMetadataLoaded] = useState(false);
 
     useEffect(() => {
         async function loadCourse() {
@@ -64,6 +75,81 @@ export default function CoursePage() {
         loadDriveStatus();
     }, [id]);
 
+    // Consulta o progresso sempre que uma aula é selecionada.
+    useEffect(() => {
+        if (!selectedLesson) {
+            return;
+        }
+
+        let cancelled = false;
+
+        setResumePosition(0);
+        setMetadataLoaded(false);
+        lastSavedPosition.current = 0;
+
+        async function loadProgress() {
+            try {
+                const progress = await getLessonProgress(selectedLesson!.id);
+
+                if (cancelled) {
+                    return;
+                }
+
+                setResumePosition(progress.positionSeconds);
+                lastSavedPosition.current = progress.positionSeconds;
+            } catch (err) {
+                console.error("Erro ao carregar progresso:", err);
+            }
+        }
+
+        loadProgress();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedLesson?.id]);
+
+    // Posiciona o vídeo depois que os metadados e o progresso estiverem disponíveis.
+    useEffect(() => {
+        if (metadataLoaded && videoRef.current) {
+            videoRef.current.currentTime = resumePosition;
+        }
+    }, [metadataLoaded, resumePosition]);
+
+    // Salva o progresso da aula.
+    async function saveProgress(
+        video: HTMLVideoElement,
+        lessonId: number,
+        completed = false,
+        force = false
+    ) {
+        const position = Math.floor(video.currentTime);
+        const duration = Math.floor(video.duration);
+
+        if (!Number.isFinite(duration) || duration < 1) {
+            return;
+        }
+
+        if (
+            !force &&
+            Math.abs(position - lastSavedPosition.current) < 10
+        ) {
+            return;
+        }
+
+        try {
+            await updateLessonProgress(lessonId, {
+                positionSeconds: position,
+                durationSeconds: duration,
+                completed
+            });
+
+            lastSavedPosition.current = position;
+        } catch (err) {
+            console.error("Erro ao salvar progresso:", err);
+        }
+    }
+
     return (
         <AppLayout
             dark={dark}
@@ -84,20 +170,42 @@ export default function CoursePage() {
                             <p>{course.description}</p>
                         </header>
 
-
                         <section className="course-learning-layout">
                             <div className="course-player-column">
                                 {selectedLesson ? (
                                     <div className="course-player">
-
                                         <video
+                                            ref={videoRef}
                                             key={selectedLesson.id}
                                             className="video-player"
                                             controls
                                             preload="metadata"
                                             playsInline
                                             crossOrigin="use-credentials"
-                                            >
+                                            onLoadedMetadata={() => setMetadataLoaded(true)}
+                                            onTimeUpdate={(event) =>
+                                                saveProgress(
+                                                    event.currentTarget,
+                                                    selectedLesson.id
+                                                )
+                                            }
+                                            onPause={(event) =>
+                                                saveProgress(
+                                                    event.currentTarget,
+                                                    selectedLesson.id,
+                                                    false,
+                                                    true
+                                                )
+                                            }
+                                            onEnded={(event) =>
+                                                saveProgress(
+                                                    event.currentTarget,
+                                                    selectedLesson.id,
+                                                    true,
+                                                    true
+                                                )
+                                            }
+                                        >
                                             <source
                                                 src={`http://localhost:8080/api/google/files/${selectedLesson.driveFileId}/stream`}
                                                 type={selectedLesson.mimeType ?? "video/mp4"}
@@ -105,17 +213,16 @@ export default function CoursePage() {
 
                                             {selectedLesson.subtitleDriveFileId && (
                                                 <track
-                                                kind="subtitles"
-                                                src={`http://localhost:8080/api/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
-                                                srcLang="pt-BR"
-                                                label="Português"
-                                                default
+                                                    kind="subtitles"
+                                                    src={`http://localhost:8080/api/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
+                                                    srcLang="pt-BR"
+                                                    label="Português"
+                                                    default
                                                 />
                                             )}
 
                                             Seu navegador não suporta reprodução de vídeo.
                                         </video>
-
 
                                         <div className="course-player-info">
                                             <span className="eyebrow">AULA SELECIONADA</span>
@@ -126,7 +233,9 @@ export default function CoursePage() {
                                     <div className="course-player-empty">
                                         <PlayCircle size={48} />
                                         <h2>Selecione uma aula</h2>
-                                        <p>Escolha uma aula no conteúdo do curso para começar a assistir.</p>
+                                        <p>
+                                            Escolha uma aula no conteúdo do curso para começar a assistir.
+                                        </p>
                                     </div>
                                 )}
                             </div>
@@ -149,7 +258,6 @@ export default function CoursePage() {
                                 </section>
                             </aside>
                         </section>
-
                     </>
                 )}
             </section>
