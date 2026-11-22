@@ -155,8 +155,12 @@ export default function CoursePage() {
                     return;
                 }
 
-                setResumePosition(progress.positionSeconds);
-                lastSavedPosition.current = progress.positionSeconds;
+                const position = progress.completed
+                    ? 0
+                    : progress.positionSeconds;
+
+                setResumePosition(position);
+                lastSavedPosition.current = position;
 
                 setLessonProgress(previous => ({
                     ...previous,
@@ -181,7 +185,13 @@ export default function CoursePage() {
     // Retoma o vídeo depois de carregar os metadados.
     useEffect(() => {
         if (metadataLoaded && videoRef.current) {
-            videoRef.current.currentTime = resumePosition;
+            const video = videoRef.current;
+
+            video.currentTime = resumePosition;
+
+            video.play().catch(error => {
+                console.warn("O navegador bloqueou a reprodução automática:", error);
+            });
         }
     }, [metadataLoaded, resumePosition]);
 
@@ -275,14 +285,18 @@ export default function CoursePage() {
                                                     true
                                                 )
                                             }
-                                            onEnded={(event) =>
-                                                saveProgress(
+                                            onEnded={async (event) => {
+                                                await saveProgress(
                                                     event.currentTarget,
                                                     selectedLesson.id,
                                                     true,
                                                     true
-                                                )
-                                            }
+                                                );
+
+                                                if (nextLesson) {
+                                                    setSelectedLesson(nextLesson);
+                                                }
+                                            }}
                                         >
                                             <source
                                                 src={`http://localhost:8080/api/google/files/${selectedLesson.driveFileId}/stream`}
