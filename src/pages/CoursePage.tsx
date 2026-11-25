@@ -6,10 +6,13 @@ import { PlayCircle } from "lucide-react";
 import AppLayout from "../components/AppLayout";
 import ModuleTree from "../components/ModuleTree";
 import {
-    getCourseContent,
-    getLessonProgress,
-    updateLessonProgress
+    getCourseContent
 } from "../services/courseService";
+
+import {
+  getLessonProgress,
+  updateLessonProgress
+} from "../services/progressService";
 
 import type { Course, CourseModule, Lesson } from "../types/course";
 
@@ -70,9 +73,48 @@ export default function CoursePage() {
 
     const videoRef = useRef<HTMLVideoElement>(null);
     const lastSavedPosition = useRef(0);
-
+    const [lastCourseId, setLastCourseId] = useState<number | null>(null);
     const [resumePosition, setResumePosition] = useState(0);
     const [metadataLoaded, setMetadataLoaded] = useState(false);
+    const [playbackRate, setPlaybackRate] = useState(() => {
+        const savedRate = Number(localStorage.getItem("personal-lms-playback-rate"));
+
+        const validRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+        return validRates.includes(savedRate) ? savedRate : 1;
+    });
+
+    useEffect(() => {
+        if (!id || !selectedLesson) {
+            return;
+        }
+
+        localStorage.setItem(
+            `personal-lms-last-lesson-${id}`,
+            String(selectedLesson.id)
+        );
+    }, [id, selectedLesson]);
+
+    useEffect(() => {
+        localStorage.setItem(
+            "personal-lms-playback-rate",
+            String(playbackRate)
+        );
+    }, [playbackRate]);
+
+    useEffect(() => {
+        if (!id) return;
+
+        localStorage.setItem("personal-lms-last-course", id);
+    }, [id]);
+
+    useEffect(() => {
+        const savedCourseId = localStorage.getItem("personal-lms-last-course");
+
+        if (savedCourseId) {
+            setLastCourseId(Number(savedCourseId));
+        }
+    }, []);
 
     const allLessons = course
         ? flattenLessons(course.modules)
@@ -102,6 +144,24 @@ export default function CoursePage() {
 
                 setCourse(data);
                 setLessonProgress(buildLessonProgress(data.modules));
+
+                // Recupera a última aula selecionada neste curso.
+                const savedLessonId = localStorage.getItem(
+                    `personal-lms-last-lesson-${data.id}`
+                );
+
+                if (savedLessonId) {
+                    const lessons = flattenLessons(data.modules);
+
+                    const lastLesson = lessons.find(
+                        lesson => lesson.id === Number(savedLessonId)
+                    );
+
+                    if (lastLesson) {
+                        setSelectedLesson(lastLesson);
+                    }
+                }
+
                 setApiOnline(true);
             } catch (err) {
                 setApiOnline(false);
@@ -187,13 +247,14 @@ export default function CoursePage() {
         if (metadataLoaded && videoRef.current) {
             const video = videoRef.current;
 
+            video.playbackRate = playbackRate;
             video.currentTime = resumePosition;
 
             video.play().catch(error => {
                 console.warn("O navegador bloqueou a reprodução automática:", error);
             });
         }
-    }, [metadataLoaded, resumePosition]);
+    }, [metadataLoaded, resumePosition, playbackRate]);
 
     // Salva o progresso e atualiza o indicador da árvore.
     async function saveProgress(
@@ -316,8 +377,38 @@ export default function CoursePage() {
                                             Seu navegador não suporta reprodução de vídeo.
                                         </video>
 
+
+
                                         <div className="course-player-info">
-                                            <span className="eyebrow">AULA SELECIONADA</span>
+                                            <div className="lesson-header">
+                                                <span className="eyebrow">AULA SELECIONADA</span>
+
+                                                <div className="video-settings">
+                                                    <label htmlFor="playback-rate">Velocidade:</label>
+                                                    <div className="video-settings">
+
+                                                        <select
+                                                            id="playback-rate"
+                                                            className="playback-rate-select"
+                                                            style={{
+                                                                colorScheme: dark ? "dark" : "light"
+                                                            }}
+                                                            value={playbackRate}
+                                                            onChange={(event) =>
+                                                                setPlaybackRate(Number(event.target.value))
+                                                            }
+                                                        >
+                                                            <option value={0.5}>0,5x</option>
+                                                            <option value={0.75}>0,75x</option>
+                                                            <option value={1}>1x</option>
+                                                            <option value={1.25}>1,25x</option>
+                                                            <option value={1.5}>1,5x</option>
+                                                            <option value={1.75}>1,75x</option>
+                                                            <option value={2}>2x</option>
+                                                        </select>
+                                                    </div>
+                                                </div>
+                                            </div>
                                             <h2>{selectedLesson.title}</h2>
 
                                             <div className="lesson-navigation">
