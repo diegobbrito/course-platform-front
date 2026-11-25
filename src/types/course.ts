@@ -1,4 +1,3 @@
-
 export interface Course {
   id: number;
   title: string;
@@ -35,4 +34,13 @@ export interface ModuleMaterial {
   driveFileId: string;
   mimeType: string | null;
   webViewLink: string | null;
+}
+
+export interface CourseSummary {
+  id: number;
+  title: string;
+  description: string | null;
+  driveFolderId: string | null;
+  moduleCount: number;
+  lessonCount: number;
 }
