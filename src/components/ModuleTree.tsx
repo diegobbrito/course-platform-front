@@ -41,6 +41,16 @@ function containsLesson(
   );
 }
 
+function countLessons(module: CourseModule): number {
+  return (
+    module.lessons.length +
+    module.childModules.reduce(
+      (total, child) => total + countLessons(child),
+      0
+    )
+  );
+}
+
 export default function ModuleTree({
   module,
   level = 0,
@@ -93,7 +103,7 @@ export default function ModuleTree({
 
         <span>{module.title}</span>
 
-        <small>{module.lessons.length} aulas</small>
+        <small>{countLessons(module)} aulas</small>
       </button>
 
       {expanded && (
