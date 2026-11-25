@@ -6,9 +6,14 @@
         "./src/vite-env.d.ts",
         "./src/components/AppLayout.tsx",
         "./src/components/ModuleTree.tsx",
+        "./src/config/api.ts",
         "./src/pages/CoursePage.tsx",
         "./src/services/courseService.ts",
-        "./src/types/course.ts"
+        "./src/services/progressService.ts",
+        "./src/types/course.ts",
+        "./src/types/drive.ts",
+        "./src/types/progress.ts",
+        "./src/utils/courseProgress.ts"
     ],
     "packageJsons": [
         "./node_modules/@types/react-dom/package.json",
