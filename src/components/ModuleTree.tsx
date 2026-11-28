@@ -9,7 +9,11 @@ import {
   Clock3
 } from "lucide-react";
 
-import type { CourseModule, Lesson } from "../types/course";
+import type {
+  CourseModule,
+  Lesson,
+  ModuleMaterial
+} from "../types/course";
 
 interface LessonProgressInfo {
   positionSeconds: number;
@@ -21,8 +25,10 @@ interface ModuleTreeProps {
   module: CourseModule;
   level?: number;
   selectedLessonId?: number | null;
+  selectedMaterialId?: number | null;
   lessonProgress: Record<number, LessonProgressInfo>;
   onSelectLesson: (lesson: Lesson) => void;
+  onSelectMaterial: (material: ModuleMaterial) => void;
 }
 
 function containsLesson(
@@ -55,8 +61,10 @@ export default function ModuleTree({
   module,
   level = 0,
   selectedLessonId,
+  selectedMaterialId,
   lessonProgress,
-  onSelectLesson
+  onSelectLesson,
+  onSelectMaterial
 }: ModuleTreeProps) {
   const [expanded, setExpanded] = useState(level === 0);
   const selectedLessonRef = useRef<HTMLButtonElement>(null);
@@ -150,14 +158,20 @@ export default function ModuleTree({
           })}
 
           {module.materials.map(material => (
-            <div
+            <button
               key={material.id}
-              className="module-tree-item material"
+              type="button"
+              className={`module-tree-item material ${selectedMaterialId === material.id ? "selected" : ""
+                }`}
               style={{ paddingLeft: `${40 + level * 20}px` }}
+              onClick={() => onSelectMaterial(material)}
             >
-              <FileText size={16} />
+              <FileText
+                size={16}
+                color={material.read ? "#22c55e" : "#eab308"}
+              />
               <span>{material.title}</span>
-            </div>
+            </button>
           ))}
 
           {module.childModules.map(child => (
@@ -168,6 +182,8 @@ export default function ModuleTree({
               selectedLessonId={selectedLessonId}
               lessonProgress={lessonProgress}
               onSelectLesson={onSelectLesson}
+              onSelectMaterial={onSelectMaterial}
+              selectedMaterialId={selectedMaterialId}
             />
           ))}
 

@@ -34,6 +34,7 @@ export interface ModuleMaterial {
   driveFileId: string;
   mimeType: string | null;
   webViewLink: string | null;
+  read: boolean;
 }
 
 export interface CourseSummary {

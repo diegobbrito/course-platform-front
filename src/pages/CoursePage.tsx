@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { PlayCircle } from "lucide-react";
 
+import { API_URL } from "../config/api";
 import AppLayout from "../components/AppLayout";
 import ModuleTree from "../components/ModuleTree";
 import {
@@ -10,11 +11,16 @@ import {
 } from "../services/courseService";
 
 import {
-  getLessonProgress,
-  updateLessonProgress
+    getLessonProgress,
+    updateLessonProgress
 } from "../services/progressService";
 
-import type { Course, CourseModule, Lesson } from "../types/course";
+import type {
+    Course,
+    CourseModule,
+    Lesson,
+    ModuleMaterial
+} from "../types/course";
 
 interface LessonProgressInfo {
     positionSeconds: number;
@@ -61,26 +67,23 @@ export default function CoursePage() {
 
     const [course, setCourse] = useState<Course | null>(null);
     const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
-    const [lessonProgress, setLessonProgress] =
-        useState<Record<number, LessonProgressInfo>>({});
-
+    const [selectedMaterial, setSelectedMaterial] = useState<ModuleMaterial | null>(null);
+    const [lessonProgress, setLessonProgress] = useState<Record<number, LessonProgressInfo>>({});
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-
     const [dark, setDark] = useState(true);
     const [apiOnline, setApiOnline] = useState(false);
     const [driveConnected, setDriveConnected] = useState(false);
-
     const videoRef = useRef<HTMLVideoElement>(null);
+    const pdfViewerRef = useRef<HTMLDivElement>(null);
+    const [isPdfFullscreen, setIsPdfFullscreen] = useState(false);
     const lastSavedPosition = useRef(0);
     const [lastCourseId, setLastCourseId] = useState<number | null>(null);
     const [resumePosition, setResumePosition] = useState(0);
     const [metadataLoaded, setMetadataLoaded] = useState(false);
     const [playbackRate, setPlaybackRate] = useState(() => {
         const savedRate = Number(localStorage.getItem("personal-lms-playback-rate"));
-
         const validRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-
         return validRates.includes(savedRate) ? savedRate : 1;
     });
 
@@ -119,6 +122,20 @@ export default function CoursePage() {
         if (savedCourseId) {
             setLastCourseId(Number(savedCourseId));
         }
+    }, []);
+
+    useEffect(() => {
+        function handleFullscreenChange() {
+            setIsPdfFullscreen(
+                document.fullscreenElement === pdfViewerRef.current
+            );
+        }
+
+        document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+        return () => {
+            document.removeEventListener("fullscreenchange", handleFullscreenChange);
+        };
     }, []);
 
     const allLessons = course
@@ -183,7 +200,7 @@ export default function CoursePage() {
         async function loadDriveStatus() {
             try {
                 const response = await fetch(
-                    "http://localhost:8080/api/google/status",
+                    "${API_URL}/google/status",
                     { credentials: "include" }
                 );
 
@@ -258,12 +275,12 @@ export default function CoursePage() {
     }, [metadataLoaded, resumePosition, playbackRate]);
 
     // Salva o progresso e atualiza o indicador da árvore.
-        async function saveProgress(
-            video: HTMLVideoElement,
-            lessonId: number,
-            completed?: boolean,
-            force = false
-        ) {
+    async function saveProgress(
+        video: HTMLVideoElement,
+        lessonId: number,
+        completed?: boolean,
+        force = false
+    ) {
         const position = Math.floor(video.currentTime);
         const duration = Math.floor(video.duration);
 
@@ -301,51 +318,121 @@ export default function CoursePage() {
     }
 
     async function toggleLessonCompletion() {
-    if (!selectedLesson) return;
+        if (!selectedLesson) return;
 
-    const currentProgress = lessonProgress[selectedLesson.id];
+        const currentProgress = lessonProgress[selectedLesson.id];
 
-    const completed = !currentProgress?.completed;
+        const completed = !currentProgress?.completed;
 
-    const video = videoRef.current;
+        const video = videoRef.current;
 
-    const position = video
-        ? Math.floor(video.currentTime)
-        : currentProgress?.positionSeconds ?? 0;
+        const position = video
+            ? Math.floor(video.currentTime)
+            : currentProgress?.positionSeconds ?? 0;
 
-    const duration = video && Number.isFinite(video.duration)
-        ? Math.floor(video.duration)
-        : currentProgress?.durationSeconds ?? selectedLesson.durationSeconds ?? null;
+        const duration = video && Number.isFinite(video.duration)
+            ? Math.floor(video.duration)
+            : currentProgress?.durationSeconds ?? selectedLesson.durationSeconds ?? null;
 
-    if (!duration || duration < 1) {
-        setError("Não foi possível identificar a duração da aula.");
-        return;
+        if (!duration || duration < 1) {
+            setError("Não foi possível identificar a duração da aula.");
+            return;
+        }
+
+        try {
+            const saved = await updateLessonProgress(selectedLesson.id, {
+                positionSeconds: position,
+                durationSeconds: duration,
+                completed
+            });
+
+            lastSavedPosition.current = position;
+
+            setLessonProgress(previous => ({
+                ...previous,
+                [saved.lessonId]: {
+                    positionSeconds: saved.positionSeconds,
+                    durationSeconds: saved.durationSeconds,
+                    completed: saved.completed
+                }
+            }));
+
+            setError(null);
+        } catch (err) {
+            console.error("Erro ao atualizar conclusão:", err);
+            setError("Não foi possível atualizar a conclusão da aula.");
+        }
     }
 
-    try {
-        const saved = await updateLessonProgress(selectedLesson.id, {
-            positionSeconds: position,
-            durationSeconds: duration,
-            completed
-        });
+    async function toggleMaterialRead() {
+        if (!selectedMaterial) return;
 
-        lastSavedPosition.current = position;
+        const newReadStatus = !selectedMaterial.read;
+        const materialId = selectedMaterial.id;
 
-        setLessonProgress(previous => ({
-            ...previous,
-            [saved.lessonId]: {
-                positionSeconds: saved.positionSeconds,
-                durationSeconds: saved.durationSeconds,
-                completed: saved.completed
+        try {
+            const response = await fetch(
+                `${API_URL}/materials/${selectedMaterial.id}/read`,
+                {
+                    method: "PATCH",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        read: newReadStatus
+                    })
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Erro ao atualizar status de leitura.");
             }
-        }));
 
-        setError(null);
-    } catch (err) {
-        console.error("Erro ao atualizar conclusão:", err);
-        setError("Não foi possível atualizar a conclusão da aula.");
+            setSelectedMaterial(previous =>
+                previous
+                    ? { ...previous, read: newReadStatus }
+                    : null
+            );
+
+            setCourse(previous => {
+                if (!previous) return previous;
+
+                function updateModules(modules: CourseModule[]): CourseModule[] {
+                    return modules.map(module => ({
+                        ...module,
+                        materials: module.materials.map(material =>
+                            material.id === materialId
+                                ? { ...material, read: newReadStatus }
+                                : material
+                        ),
+                        childModules: updateModules(module.childModules)
+                    }));
+                }
+
+                return {
+                    ...previous,
+                    modules: updateModules(previous.modules)
+                };
+            });
+
+            setError(null);
+        } catch (err) {
+            console.error("Erro ao atualizar material:", err);
+            setError("Não foi possível atualizar o status de leitura.");
+        }
     }
-}
+
+    async function togglePdfFullscreen() {
+        try {
+            if (document.fullscreenElement) {
+                await document.exitFullscreen();
+            } else {
+                await pdfViewerRef.current?.requestFullscreen();
+            }
+        } catch (err) {
+            console.error("Erro ao alternar tela cheia:", err);
+        }
+    }
 
     return (
         <AppLayout
@@ -369,7 +456,74 @@ export default function CoursePage() {
 
                         <section className="course-learning-layout">
                             <div className="course-player-column">
-                                {selectedLesson ? (
+                                {selectedMaterial ? (
+                                    <div
+                                        ref={pdfViewerRef}
+                                        className="course-player pdf-viewer"
+                                    >
+                                        <div className="course-player-info">
+                                            <div className="lesson-header">
+                                                <span className="eyebrow">MATERIAL SELECIONADO</span>
+
+                                                <button
+                                                    type="button"
+                                                    className="lesson-completion-btn"
+                                                    onClick={togglePdfFullscreen}
+                                                >
+                                                    {isPdfFullscreen ? "Sair da tela cheia" : "⛶ Tela cheia"}
+                                                </button>
+                                            </div>
+
+                                            <div className="lesson-title-row">
+                                                <h2>{selectedMaterial.title}</h2>
+                                            </div>
+
+                                            <div className="lesson-navigation">
+                                                <button
+                                                    type="button"
+                                                    disabled={!previousLesson}
+                                                    onClick={() => {
+                                                        if (previousLesson) {
+                                                            setSelectedMaterial(null);
+                                                            setSelectedLesson(previousLesson);
+                                                        }
+                                                    }}
+                                                >
+                                                    ← Aula anterior
+                                                </button>
+
+                                                <span>
+                                                    {selectedLesson
+                                                        ? `Aula ${currentLessonIndex + 1} de ${allLessons.length}`
+                                                        : "Nenhuma aula selecionada"}
+                                                </span>
+
+                                                <button
+                                                    type="button"
+                                                    disabled={!nextLesson}
+                                                    onClick={() => {
+                                                        if (nextLesson) {
+                                                            setSelectedMaterial(null);
+                                                            setSelectedLesson(nextLesson);
+                                                        }
+                                                    }}
+                                                >
+                                                    Próxima aula →
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {selectedMaterial.mimeType === "application/pdf" ? (
+                                            <iframe
+                                                title={selectedMaterial.title}
+                                                src={`${API_URL}/google/files/${selectedMaterial.driveFileId}/stream`}
+                                                className="pdf-frame"
+                                            />
+                                        ) : (
+                                            <p>Este tipo de arquivo ainda não possui visualização integrada.</p>
+                                        )}
+                                    </div>
+                                ) : selectedLesson ? (
                                     <div className="course-player">
                                         <video
                                             ref={videoRef}
@@ -388,9 +542,9 @@ export default function CoursePage() {
                                             }
                                             onPause={(event) =>
                                                 saveProgress(
-                                                    event.currentTarget, 
-                                                    selectedLesson.id, 
-                                                    undefined, 
+                                                    event.currentTarget,
+                                                    selectedLesson.id,
+                                                    undefined,
                                                     true
                                                 )
                                             }
@@ -408,14 +562,14 @@ export default function CoursePage() {
                                             }}
                                         >
                                             <source
-                                                src={`http://localhost:8080/api/google/files/${selectedLesson.driveFileId}/stream`}
+                                                src={`${API_URL}/google/files/${selectedLesson.driveFileId}/stream`}
                                                 type={selectedLesson.mimeType ?? "video/mp4"}
                                             />
 
                                             {selectedLesson.subtitleDriveFileId && (
                                                 <track
                                                     kind="subtitles"
-                                                    src={`http://localhost:8080/api/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
+                                                    src={`${API_URL}/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
                                                     srcLang="pt-BR"
                                                     label="Português"
                                                     default
@@ -525,9 +679,16 @@ export default function CoursePage() {
                                         <ModuleTree
                                             key={module.id}
                                             module={module}
-                                            selectedLessonId={selectedLesson?.id}
+                                            selectedLessonId={selectedMaterial ? null : selectedLesson?.id}
+                                            selectedMaterialId={selectedMaterial?.id}
                                             lessonProgress={lessonProgress}
-                                            onSelectLesson={setSelectedLesson}
+                                            onSelectLesson={(lesson) => {
+                                                setSelectedMaterial(null);
+                                                setSelectedLesson(lesson);
+                                            }}
+                                            onSelectMaterial={(material) => {
+                                                setSelectedMaterial(material);
+                                            }}
                                         />
                                     ))}
                                 </section>
