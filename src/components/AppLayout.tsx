@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   BookOpen,
   ChevronRight,
@@ -28,6 +28,10 @@ export default function AppLayout({
   driveConnected,
   pageTitle
 }: AppLayoutProps) {
+  const location = useLocation();
+
+  const isHome = location.pathname === "/";
+  const isCourses = location.pathname.startsWith("/courses");
   return (
     <div className={dark ? "app dark" : "app light"}>
       <aside className="sidebar">
@@ -42,12 +46,12 @@ export default function AppLayout({
 
         <div className="nav-label">MENU PRINCIPAL</div>
 
-        <Link to="/" className="nav-item">
+        <Link to="/" className={`nav-item ${isHome ? "active" : ""}`}>
           <LayoutDashboard size={18} />
           Visão geral
         </Link>
 
-        <Link to="/" className="nav-item active">
+        <Link to="/" className={`nav-item ${isCourses ? "active" : ""}`}>
           <BookOpen size={18} />
           Meus cursos
         </Link>
