@@ -106,6 +106,11 @@ export default function CoursePage() {
         if (!id) return;
 
         localStorage.setItem("personal-lms-last-course", id);
+
+        localStorage.setItem(
+            `personal-lms-last-access-${id}`,
+            String(Date.now())
+        );
     }, [id]);
 
     useEffect(() => {
@@ -215,12 +220,8 @@ export default function CoursePage() {
                     return;
                 }
 
-                const position = progress.completed
-                    ? 0
-                    : progress.positionSeconds;
-
-                setResumePosition(position);
-                lastSavedPosition.current = position;
+                setResumePosition(progress.positionSeconds);
+                lastSavedPosition.current = progress.positionSeconds;
 
                 setLessonProgress(previous => ({
                     ...previous,
@@ -257,12 +258,12 @@ export default function CoursePage() {
     }, [metadataLoaded, resumePosition, playbackRate]);
 
     // Salva o progresso e atualiza o indicador da árvore.
-    async function saveProgress(
-        video: HTMLVideoElement,
-        lessonId: number,
-        completed = false,
-        force = false
-    ) {
+        async function saveProgress(
+            video: HTMLVideoElement,
+            lessonId: number,
+            completed?: boolean,
+            force = false
+        ) {
         const position = Math.floor(video.currentTime);
         const duration = Math.floor(video.duration);
 
@@ -281,7 +282,7 @@ export default function CoursePage() {
             const saved = await updateLessonProgress(lessonId, {
                 positionSeconds: position,
                 durationSeconds: duration,
-                completed
+                completed: completed ?? lessonProgress[lessonId]?.completed ?? false
             });
 
             lastSavedPosition.current = position;
@@ -298,6 +299,53 @@ export default function CoursePage() {
             console.error("Erro ao salvar progresso:", err);
         }
     }
+
+    async function toggleLessonCompletion() {
+    if (!selectedLesson) return;
+
+    const currentProgress = lessonProgress[selectedLesson.id];
+
+    const completed = !currentProgress?.completed;
+
+    const video = videoRef.current;
+
+    const position = video
+        ? Math.floor(video.currentTime)
+        : currentProgress?.positionSeconds ?? 0;
+
+    const duration = video && Number.isFinite(video.duration)
+        ? Math.floor(video.duration)
+        : currentProgress?.durationSeconds ?? selectedLesson.durationSeconds ?? null;
+
+    if (!duration || duration < 1) {
+        setError("Não foi possível identificar a duração da aula.");
+        return;
+    }
+
+    try {
+        const saved = await updateLessonProgress(selectedLesson.id, {
+            positionSeconds: position,
+            durationSeconds: duration,
+            completed
+        });
+
+        lastSavedPosition.current = position;
+
+        setLessonProgress(previous => ({
+            ...previous,
+            [saved.lessonId]: {
+                positionSeconds: saved.positionSeconds,
+                durationSeconds: saved.durationSeconds,
+                completed: saved.completed
+            }
+        }));
+
+        setError(null);
+    } catch (err) {
+        console.error("Erro ao atualizar conclusão:", err);
+        setError("Não foi possível atualizar a conclusão da aula.");
+    }
+}
 
     return (
         <AppLayout
@@ -340,9 +388,9 @@ export default function CoursePage() {
                                             }
                                             onPause={(event) =>
                                                 saveProgress(
-                                                    event.currentTarget,
-                                                    selectedLesson.id,
-                                                    false,
+                                                    event.currentTarget, 
+                                                    selectedLesson.id, 
+                                                    undefined, 
                                                     true
                                                 )
                                             }
@@ -409,7 +457,20 @@ export default function CoursePage() {
                                                     </div>
                                                 </div>
                                             </div>
-                                            <h2>{selectedLesson.title}</h2>
+                                            <div className="lesson-title-row">
+                                                <h2>{selectedLesson.title}</h2>
+
+                                                <button
+                                                    type="button"
+                                                    className={`lesson-completion-btn ${lessonProgress[selectedLesson.id]?.completed ? "completed" : ""
+                                                        }`}
+                                                    onClick={toggleLessonCompletion}
+                                                >
+                                                    {lessonProgress[selectedLesson.id]?.completed
+                                                        ? "✓ Concluída"
+                                                        : "Marcar como concluída"}
+                                                </button>
+                                            </div>
 
                                             <div className="lesson-navigation">
                                                 <button
