@@ -11,6 +11,7 @@
         "./src/services/courseService.ts",
         "./src/services/driveService.ts",
         "./src/services/progressService.ts",
+        "./src/services/telegramService.ts",
         "./src/types/course.ts",
         "./src/types/drive.ts",
         "./src/types/progress.ts",
