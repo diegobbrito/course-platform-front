@@ -8,7 +8,8 @@ import {
   GraduationCap,
   LayoutDashboard,
   Moon,
-  Sun
+  Sun,
+  Send
 } from "lucide-react";
 
 interface AppLayoutProps {
@@ -17,6 +18,7 @@ interface AppLayoutProps {
   onToggleTheme: () => void;
   apiOnline: boolean;
   driveConnected: boolean;
+  telegramConnected: boolean;
   pageTitle: string;
 }
 
@@ -26,6 +28,7 @@ export default function AppLayout({
   onToggleTheme,
   apiOnline,
   driveConnected,
+  telegramConnected,
   pageTitle
 }: AppLayoutProps) {
   const location = useLocation();
@@ -78,6 +81,26 @@ export default function AppLayout({
               className="status-dot"
               style={{
                 background: driveConnected ? "#42c78b" : "#e5a64a"
+              }}
+            />
+          </div>
+
+          <div className="storage-card">
+            <div className="storage-icon">
+              <Send size={17} />
+            </div>
+
+            <div>
+              <strong>Telegram</strong>
+              <small>
+                {telegramConnected ? "Conectado" : "Não conectado"}
+              </small>
+            </div>
+
+            <span
+              className="status-dot"
+              style={{
+                background: telegramConnected ? "#42c78b" : "#e5a64a"
               }}
             />
           </div>

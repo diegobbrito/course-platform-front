@@ -19,12 +19,15 @@ export interface Lesson {
   id: number;
   title: string;
   sortOrder: number;
-  driveFileId: string;
+  driveFileId: string | null;
   mimeType: string | null;
   subtitleDriveFileId: string | null;
   durationSeconds: number | null;
   positionSeconds: number;
   completed: boolean;
+  telegramChatId: number | null;
+  telegramMessageId: number | null;
+  telegramFileId: number | null;
 }
 
 export interface ModuleMaterial {
