@@ -1,6 +1,6 @@
 import { API_URL } from "../config/api";
 import type { DriveFolder } from "../types/drive";
-import type { DriveFolderTree } from "../types/drive";
+import type { DriveFolderTree, DriveFolderSearchResult } from "../types/drive";
 
 export async function getDriveFolders(
   folderId?: string
@@ -53,6 +53,23 @@ export async function getDriveFolderTree(
 
   if (!response.ok) {
     throw new Error("Não foi possível consultar a árvore do Google Drive.");
+  }
+
+  return response.json();
+}
+
+export async function searchDriveFolders(
+  searchTerm: string
+): Promise<DriveFolderSearchResult[]> {
+  const response = await fetch(
+    `${API_URL}/google/folders/search?q=${encodeURIComponent(searchTerm)}`,
+    {
+      credentials: "include",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Não foi possível pesquisar pastas no Google Drive.");
   }
 
   return response.json();
