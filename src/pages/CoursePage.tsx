@@ -15,6 +15,11 @@ import {
     updateLessonProgress
 } from "../services/progressService";
 
+import {
+    startTelegram,
+    getTelegramAuthStatus
+} from "../services/telegramService";
+
 import type {
     Course,
     CourseModule,
@@ -74,18 +79,20 @@ export default function CoursePage() {
     const [dark, setDark] = useState(true);
     const [apiOnline, setApiOnline] = useState(false);
     const [driveConnected, setDriveConnected] = useState(false);
+    const [telegramConnected, setTelegramConnected] = useState(false);
+    const [telegramLessonReady, setTelegramLessonReady] = useState(false);
+    const [telegramLessonMessage, setTelegramLessonMessage] = useState<string | null>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const pdfViewerRef = useRef<HTMLDivElement>(null);
     const [isPdfFullscreen, setIsPdfFullscreen] = useState(false);
     const lastSavedPosition = useRef(0);
     const [lastCourseId, setLastCourseId] = useState<number | null>(null);
     const [resumePosition, setResumePosition] = useState(0);
-    const [metadataLoaded, setMetadataLoaded] = useState(false);
-    const [playbackRate, setPlaybackRate] = useState(() => {
-        const savedRate = Number(localStorage.getItem("personal-lms-playback-rate"));
-        const validRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-        return validRates.includes(savedRate) ? savedRate : 1;
-    });
+    const [metadataLoadedLessonId, setMetadataLoadedLessonId] = useState<number | null>(null);
+    const [progressLoadedLessonId, setProgressLoadedLessonId] = useState<number | null>(null);
+    const resumedLessonId = useRef<number | null>(null);
+    const changingLesson = useRef(false);
+    const progressSaveQueues = useRef<Map<number, Promise<void>>>(new Map());
 
     useEffect(() => {
         if (!id || !selectedLesson) {
@@ -97,13 +104,6 @@ export default function CoursePage() {
             String(selectedLesson.id)
         );
     }, [id, selectedLesson]);
-
-    useEffect(() => {
-        localStorage.setItem(
-            "personal-lms-playback-rate",
-            String(playbackRate)
-        );
-    }, [playbackRate]);
 
     useEffect(() => {
         if (!id) return;
@@ -200,7 +200,7 @@ export default function CoursePage() {
         async function loadDriveStatus() {
             try {
                 const response = await fetch(
-                    "${API_URL}/google/status",
+                    `${API_URL}/google/status`,
                     { credentials: "include" }
                 );
 
@@ -213,8 +213,25 @@ export default function CoursePage() {
             }
         }
 
+        async function loadTelegramStatus() {
+            try {
+                const response = await fetch(
+                    `${API_URL}/telegram/auth/status`,
+                    { credentials: "include" }
+                );
+
+                if (response.ok) {
+                    const data = await response.json();
+                    setTelegramConnected(data.status === "CONNECTED");
+                }
+            } catch {
+                setTelegramConnected(false);
+            }
+        }
+
         loadCourse();
         loadDriveStatus();
+        loadTelegramStatus();
     }, [id]);
 
     // Consulta o progresso quando uma aula é selecionada.
@@ -226,7 +243,9 @@ export default function CoursePage() {
         let cancelled = false;
 
         setResumePosition(0);
-        setMetadataLoaded(false);
+        setMetadataLoadedLessonId(null);
+        setProgressLoadedLessonId(null);
+        resumedLessonId.current = null;
         lastSavedPosition.current = 0;
 
         async function loadProgress() {
@@ -250,6 +269,10 @@ export default function CoursePage() {
                 }));
             } catch (err) {
                 console.error("Erro ao carregar progresso:", err);
+            } finally {
+                if (!cancelled) {
+                    setProgressLoadedLessonId(selectedLesson!.id);
+                }
             }
         }
 
@@ -260,27 +283,154 @@ export default function CoursePage() {
         };
     }, [selectedLesson?.id]);
 
-    // Retoma o vídeo depois de carregar os metadados.
+    // Garante que o Telegram esteja conectado antes de montar o player da aula.
     useEffect(() => {
-        if (metadataLoaded && videoRef.current) {
-            const video = videoRef.current;
+        let cancelled = false;
 
-            video.playbackRate = playbackRate;
-            video.currentTime = resumePosition;
+        async function prepareSelectedLesson() {
+            if (!selectedLesson) {
+                setTelegramLessonReady(false);
+                setTelegramLessonMessage(null);
+                return;
+            }
 
-            video.play().catch(error => {
-                console.warn("O navegador bloqueou a reprodução automática:", error);
-            });
+            const isTelegramLesson =
+                selectedLesson.telegramChatId != null &&
+                selectedLesson.telegramMessageId != null;
+
+            if (!isTelegramLesson) {
+                setTelegramLessonReady(true);
+                setTelegramLessonMessage(null);
+                return;
+            }
+
+            setTelegramLessonReady(false);
+            setTelegramLessonMessage("Verificando conexão com o Telegram...");
+
+            try {
+                let status = await getTelegramAuthStatus();
+
+                if (cancelled) return;
+
+                if (status.status === "NOT_STARTED") {
+                    setTelegramLessonMessage("Iniciando o Telegram...");
+                    await startTelegram();
+                }
+
+                // Aguarda até cinco minutos, inclusive durante a autenticação manual.
+                for (let attempt = 0; attempt < 300; attempt++) {
+                    if (cancelled) return;
+
+                    status = await getTelegramAuthStatus();
+
+                    if (cancelled) return;
+
+                    if (status.status === "CONNECTED") {
+                        setTelegramConnected(true);
+                        setTelegramLessonMessage(null);
+                        setTelegramLessonReady(true);
+                        return;
+                    }
+
+                    setTelegramConnected(false);
+
+                    if (
+                        status.status === "WAITING_PHONE" ||
+                        status.status === "WAITING_CODE" ||
+                        status.status === "WAITING_PASSWORD"
+                    ) {
+                        setTelegramLessonMessage(
+                            `${status.message} Clique em "Importar do Telegram" para concluir a autenticação.`
+                        );
+                    } else if (
+                        status.status === "LOGGING_OUT" ||
+                        status.status === "CLOSING" ||
+                        status.status === "CLOSED"
+                    ) {
+                        setTelegramLessonMessage(
+                            "A conexão com o Telegram foi encerrada. Reinicie o backend e tente novamente."
+                        );
+                        return;
+                    } else if (
+                        status.status === "INITIALIZING" ||
+                        status.status === "CONFIGURING"
+                    ) {
+                        setTelegramLessonMessage(status.message);
+                    } else if (status.status === "NOT_STARTED") {
+                        setTelegramLessonMessage("Iniciando o Telegram...");
+                    } else {
+                        setTelegramLessonMessage(
+                            `Não foi possível preparar o Telegram: ${status.message}`
+                        );
+                        return;
+                    }
+
+                    await new Promise(resolve => window.setTimeout(resolve, 1000));
+                }
+
+                if (!cancelled) {
+                    setTelegramLessonMessage(
+                        "O Telegram demorou mais que o esperado para conectar. Tente novamente."
+                    );
+                }
+            } catch (err) {
+                console.error("Erro ao preparar o Telegram para a aula:", err);
+
+                if (!cancelled) {
+                    setTelegramConnected(false);
+                    setTelegramLessonMessage(
+                        "Não foi possível conectar ao Telegram. Verifique a conexão e tente novamente."
+                    );
+                }
+            }
         }
-    }, [metadataLoaded, resumePosition, playbackRate]);
+
+        prepareSelectedLesson();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [selectedLesson?.id]);
+
+    // Aplica a posição salva apenas uma vez, após carregar metadados e progresso.
+    useEffect(() => {
+        if (
+            !selectedLesson ||
+            metadataLoadedLessonId !== selectedLesson.id ||
+            progressLoadedLessonId !== selectedLesson.id ||
+            !videoRef.current ||
+            resumedLessonId.current === selectedLesson.id
+        ) {
+            return;
+        }
+
+        const video = videoRef.current;
+        resumedLessonId.current = selectedLesson.id;
+
+        if (resumePosition > 0) {
+            video.currentTime = resumePosition;
+        }
+
+        video.play().catch(error => {
+            console.warn("O navegador bloqueou a reprodução automática:", error);
+        });
+    }, [selectedLesson?.id, metadataLoadedLessonId, progressLoadedLessonId, resumePosition]);
 
     // Salva o progresso e atualiza o indicador da árvore.
     async function saveProgress(
         video: HTMLVideoElement,
         lessonId: number,
         completed?: boolean,
-        force = false
+        force = false,
+        allowDuringLessonChange = false
     ) {
+        if (
+            resumedLessonId.current !== lessonId ||
+            (changingLesson.current && !allowDuringLessonChange)
+        ) {
+            return;
+        }
+
         const position = Math.floor(video.currentTime);
         const duration = Math.floor(video.duration);
 
@@ -295,25 +445,73 @@ export default function CoursePage() {
             return;
         }
 
-        try {
-            const saved = await updateLessonProgress(lessonId, {
-                positionSeconds: position,
-                durationSeconds: duration,
-                completed: completed ?? lessonProgress[lessonId]?.completed ?? false
+        const previousSave = progressSaveQueues.current.get(lessonId) ?? Promise.resolve();
+
+        const currentSave = previousSave
+            .catch(() => undefined)
+            .then(async () => {
+                const saved = await updateLessonProgress(lessonId, {
+                    positionSeconds: position,
+                    durationSeconds: duration,
+                    completed: completed ?? lessonProgress[lessonId]?.completed ?? false
+                });
+
+                lastSavedPosition.current = position;
+
+                setLessonProgress(previous => ({
+                    ...previous,
+                    [saved.lessonId]: {
+                        positionSeconds: saved.positionSeconds,
+                        durationSeconds: saved.durationSeconds,
+                        completed: saved.completed
+                    }
+                }));
             });
 
-            lastSavedPosition.current = position;
+        progressSaveQueues.current.set(lessonId, currentSave);
 
-            setLessonProgress(previous => ({
-                ...previous,
-                [saved.lessonId]: {
-                    positionSeconds: saved.positionSeconds,
-                    durationSeconds: saved.durationSeconds,
-                    completed: saved.completed
-                }
-            }));
+        try {
+            await currentSave;
         } catch (err) {
             console.error("Erro ao salvar progresso:", err);
+        } finally {
+            if (progressSaveQueues.current.get(lessonId) === currentSave) {
+                progressSaveQueues.current.delete(lessonId);
+            }
+        }
+    }
+
+
+    async function changeLesson(lesson: Lesson, completed?: boolean) {
+        if (changingLesson.current || selectedLesson?.id === lesson.id) {
+            return;
+        }
+
+        changingLesson.current = true;
+
+        const currentLesson = selectedLesson;
+        const currentVideo = videoRef.current;
+
+        try {
+            if (
+                currentLesson &&
+                currentVideo &&
+                resumedLessonId.current === currentLesson.id
+            ) {
+                currentVideo.pause();
+
+                await saveProgress(
+                    currentVideo,
+                    currentLesson.id,
+                    completed,
+                    true,
+                    true
+                );
+            }
+
+            setSelectedLesson(lesson);
+        } finally {
+            changingLesson.current = false;
         }
     }
 
@@ -321,7 +519,6 @@ export default function CoursePage() {
         if (!selectedLesson) return;
 
         const currentProgress = lessonProgress[selectedLesson.id];
-
         const completed = !currentProgress?.completed;
 
         const video = videoRef.current;
@@ -330,14 +527,9 @@ export default function CoursePage() {
             ? Math.floor(video.currentTime)
             : currentProgress?.positionSeconds ?? 0;
 
-        const duration = video && Number.isFinite(video.duration)
+        const duration = video && Number.isFinite(video.duration) && video.duration > 0
             ? Math.floor(video.duration)
             : currentProgress?.durationSeconds ?? selectedLesson.durationSeconds ?? null;
-
-        if (!duration || duration < 1) {
-            setError("Não foi possível identificar a duração da aula.");
-            return;
-        }
 
         try {
             const saved = await updateLessonProgress(selectedLesson.id, {
@@ -363,6 +555,7 @@ export default function CoursePage() {
             setError("Não foi possível atualizar a conclusão da aula.");
         }
     }
+
 
     async function toggleMaterialRead() {
         if (!selectedMaterial) return;
@@ -418,7 +611,7 @@ export default function CoursePage() {
             setError(null);
         } catch (err) {
             console.error("Erro ao atualizar material:", err);
-            setError("Não foi possível atualizar o status de leitura.");
+            console.error("Não foi possível atualizar o status de leitura.");
         }
     }
 
@@ -440,6 +633,7 @@ export default function CoursePage() {
             onToggleTheme={() => setDark(!dark)}
             apiOnline={apiOnline}
             driveConnected={driveConnected}
+            telegramConnected={telegramConnected}
             pageTitle={course?.title ?? "Curso"}
         >
             <section className="course-page">
@@ -465,13 +659,25 @@ export default function CoursePage() {
                                             <div className="lesson-header">
                                                 <span className="eyebrow">MATERIAL SELECIONADO</span>
 
-                                                <button
-                                                    type="button"
-                                                    className="lesson-completion-btn"
-                                                    onClick={togglePdfFullscreen}
-                                                >
-                                                    {isPdfFullscreen ? "Sair da tela cheia" : "⛶ Tela cheia"}
-                                                </button>
+                                                <div className="video-settings">
+                                                    <button
+                                                        type="button"
+                                                        className={`lesson-completion-btn ${selectedMaterial.read ? "completed" : ""}`}
+                                                        onClick={toggleMaterialRead}
+                                                    >
+                                                        {selectedMaterial.read
+                                                            ? "✓ Lido"
+                                                            : "Marcar como lido"}
+                                                    </button>
+
+                                                    <button
+                                                        type="button"
+                                                        className="lesson-completion-btn"
+                                                        onClick={togglePdfFullscreen}
+                                                    >
+                                                        {isPdfFullscreen ? "Sair da tela cheia" : "⛶ Tela cheia"}
+                                                    </button>
+                                                </div>
                                             </div>
 
                                             <div className="lesson-title-row">
@@ -485,7 +691,7 @@ export default function CoursePage() {
                                                     onClick={() => {
                                                         if (previousLesson) {
                                                             setSelectedMaterial(null);
-                                                            setSelectedLesson(previousLesson);
+                                                            void changeLesson(previousLesson);
                                                         }
                                                     }}
                                                 >
@@ -504,7 +710,7 @@ export default function CoursePage() {
                                                     onClick={() => {
                                                         if (nextLesson) {
                                                             setSelectedMaterial(null);
-                                                            setSelectedLesson(nextLesson);
+                                                            void changeLesson(nextLesson);
                                                         }
                                                     }}
                                                 >
@@ -525,6 +731,7 @@ export default function CoursePage() {
                                     </div>
                                 ) : selectedLesson ? (
                                     <div className="course-player">
+                                        {(selectedLesson.telegramChatId == null || selectedLesson.telegramMessageId == null || telegramLessonReady) ? (
                                         <video
                                             ref={videoRef}
                                             key={selectedLesson.id}
@@ -533,36 +740,58 @@ export default function CoursePage() {
                                             preload="metadata"
                                             playsInline
                                             crossOrigin="use-credentials"
-                                            onLoadedMetadata={() => setMetadataLoaded(true)}
-                                            onTimeUpdate={(event) =>
+                                            onLoadedMetadata={(event) => {
+                                                const video = event.currentTarget;
+                                                const savedRate = Number(
+                                                    localStorage.getItem("personal-lms-playback-rate")
+                                                );
+
+                                                if (Number.isFinite(savedRate) && savedRate >= 0.25 && savedRate <= 5) {
+                                                    video.playbackRate = savedRate;
+                                                }
+
+                                                setMetadataLoadedLessonId(selectedLesson.id);
+                                            }}
+                                            onRateChange={(event) => {
+                                                localStorage.setItem(
+                                                    "personal-lms-playback-rate",
+                                                    String(event.currentTarget.playbackRate)
+                                                );
+                                            }}
+                                            onTimeUpdate={(event) => {
                                                 saveProgress(
                                                     event.currentTarget,
                                                     selectedLesson.id
-                                                )
-                                            }
-                                            onPause={(event) =>
+                                                );
+                                            }}
+                                            onPause={(event) => {
                                                 saveProgress(
                                                     event.currentTarget,
                                                     selectedLesson.id,
                                                     undefined,
                                                     true
-                                                )
-                                            }
-                                            onEnded={async (event) => {
-                                                await saveProgress(
-                                                    event.currentTarget,
-                                                    selectedLesson.id,
-                                                    true,
-                                                    true
                                                 );
-
+                                            }}
+                                            onEnded={() => {
                                                 if (nextLesson) {
-                                                    setSelectedLesson(nextLesson);
+                                                    void changeLesson(nextLesson, true);
+                                                } else {
+                                                    void saveProgress(
+                                                        videoRef.current!,
+                                                        selectedLesson.id,
+                                                        true,
+                                                        true
+                                                    );
                                                 }
                                             }}
                                         >
                                             <source
-                                                src={`${API_URL}/google/files/${selectedLesson.driveFileId}/stream`}
+                                                src={
+                                                    selectedLesson.telegramChatId != null
+                                                        && selectedLesson.telegramMessageId != null
+                                                        ? `${API_URL}/telegram/lessons/${selectedLesson.id}/stream`
+                                                        : `${API_URL}/google/files/${selectedLesson.driveFileId}/stream`
+                                                }
                                                 type={selectedLesson.mimeType ?? "video/mp4"}
                                             />
 
@@ -578,6 +807,15 @@ export default function CoursePage() {
 
                                             Seu navegador não suporta reprodução de vídeo.
                                         </video>
+                                        ) : (
+                                            <div className="course-player-empty" role="status">
+                                                <PlayCircle size={48} />
+                                                <h2>Preparando aula do Telegram</h2>
+                                                <p>
+                                                    {telegramLessonMessage ?? "Aguardando conexão com o Telegram..."}
+                                                </p>
+                                            </div>
+                                        )}
 
 
 
@@ -585,31 +823,6 @@ export default function CoursePage() {
                                             <div className="lesson-header">
                                                 <span className="eyebrow">AULA SELECIONADA</span>
 
-                                                <div className="video-settings">
-                                                    <label htmlFor="playback-rate">Velocidade:</label>
-                                                    <div className="video-settings">
-
-                                                        <select
-                                                            id="playback-rate"
-                                                            className="playback-rate-select"
-                                                            style={{
-                                                                colorScheme: dark ? "dark" : "light"
-                                                            }}
-                                                            value={playbackRate}
-                                                            onChange={(event) =>
-                                                                setPlaybackRate(Number(event.target.value))
-                                                            }
-                                                        >
-                                                            <option value={0.5}>0,5x</option>
-                                                            <option value={0.75}>0,75x</option>
-                                                            <option value={1}>1x</option>
-                                                            <option value={1.25}>1,25x</option>
-                                                            <option value={1.5}>1,5x</option>
-                                                            <option value={1.75}>1,75x</option>
-                                                            <option value={2}>2x</option>
-                                                        </select>
-                                                    </div>
-                                                </div>
                                             </div>
                                             <div className="lesson-title-row">
                                                 <h2>{selectedLesson.title}</h2>
@@ -632,7 +845,7 @@ export default function CoursePage() {
                                                     disabled={!previousLesson}
                                                     onClick={() => {
                                                         if (previousLesson) {
-                                                            setSelectedLesson(previousLesson);
+                                                            void changeLesson(previousLesson);
                                                         }
                                                     }}
                                                 >
@@ -648,7 +861,7 @@ export default function CoursePage() {
                                                     disabled={!nextLesson}
                                                     onClick={() => {
                                                         if (nextLesson) {
-                                                            setSelectedLesson(nextLesson);
+                                                            void changeLesson(nextLesson);
                                                         }
                                                     }}
                                                 >
@@ -684,7 +897,7 @@ export default function CoursePage() {
                                             lessonProgress={lessonProgress}
                                             onSelectLesson={(lesson) => {
                                                 setSelectedMaterial(null);
-                                                setSelectedLesson(lesson);
+                                                void changeLesson(lesson);
                                             }}
                                             onSelectMaterial={(material) => {
                                                 setSelectedMaterial(material);
