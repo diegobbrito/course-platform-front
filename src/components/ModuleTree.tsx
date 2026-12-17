@@ -66,7 +66,7 @@ export default function ModuleTree({
   onSelectLesson,
   onSelectMaterial
 }: ModuleTreeProps) {
-  const [expanded, setExpanded] = useState(level === 0);
+  const [expanded, setExpanded] = useState(false);
   const selectedLessonRef = useRef<HTMLButtonElement>(null);
   const hasSelectedLesson = containsLesson(module, selectedLessonId);
 
