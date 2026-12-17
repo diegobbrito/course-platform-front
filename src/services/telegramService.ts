@@ -22,6 +22,47 @@ export interface TelegramAuthStatus {
   message: string
 }
 
+export interface TelegramStructureLessonPreview {
+  code: string;
+  lessonId: number;
+  currentTitle: string;
+}
+
+export interface TelegramStructureSubmodulePreview {
+  title: string;
+  lessons: TelegramStructureLessonPreview[];
+  unmatchedCodes: string[];
+}
+
+export interface TelegramStructureModulePreview {
+  title: string;
+  lessons: TelegramStructureLessonPreview[];
+  unmatchedCodes: string[];
+  submodules: TelegramStructureSubmodulePreview[];
+}
+
+export interface TelegramStructurePreview {
+  courseId: number;
+  totalModules: number;
+  totalSubmodules: number;
+  totalCodes: number;
+  totalMatchedLessons: number;
+  totalUnmatchedCodes: number;
+  totalLessonsOutsideStructure: number;
+  modules: TelegramStructureModulePreview[];
+  duplicateStructureCodes: string[];
+  duplicateLessonCodes: string[];
+  lessonsOutsideStructure: TelegramStructureLessonPreview[];
+}
+
+export interface TelegramStructureApplyResponse {
+  courseId: number;
+  totalModules: number;
+  totalSubmodules: number;
+  totalMovedLessons: number;
+  message: string;
+}
+
 export async function startTelegram(): Promise<TelegramAuthStatus> {
   const response = await fetch(`${API_URL}/telegram/auth/start`, {
     method: 'POST',
@@ -132,4 +173,55 @@ export async function sendTelegramPassword(password: string): Promise<TelegramAu
   }
 
   return response.json()
+}
+
+export async function previewTelegramCourseStructure(
+  courseId: number,
+  structureText: string
+): Promise<TelegramStructurePreview> {
+  const response = await fetch(
+    `${API_URL}/telegram/courses/${courseId}/structure/preview`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ structureText }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(error || 'Erro ao gerar prévia da estrutura do curso.');
+  }
+
+  return response.json();
+}
+
+export async function applyTelegramCourseStructure(
+  courseId: number,
+  structureText: string
+): Promise<TelegramStructureApplyResponse> {
+  const response = await fetch(
+    `${API_URL}/telegram/courses/${courseId}/structure/apply`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structureText,
+        confirmed: true,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(error || 'Erro ao aplicar a estrutura do curso.');
+  }
+
+  return response.json();
 }

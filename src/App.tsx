@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { BookOpen, CheckCircle2, ChevronRight, CirclePlay, Clock3, Cloud, Folder, GraduationCap, HardDrive, LayoutDashboard, Moon, Play, Plus, Search, Sun, Video, Trash2 } from 'lucide-react'
+import { BookOpen, CheckCircle2, ChevronRight, CirclePlay, Clock3, Cloud, Folder, GraduationCap, HardDrive, LayoutDashboard, Moon, Play, Plus, Search, Sun, Video, Trash2, Send } from 'lucide-react'
 import AppLayout from "./components/AppLayout";
 import type { CourseSummary } from "./types/course";
 import { API_URL } from "./config/api";
@@ -7,8 +7,19 @@ import { flattenLessons, calculateCourseProgress } from "./utils/courseProgress"
 import { getCourseContent } from "./services/courseService";
 import type { CourseLesson, CourseProgress } from "./types/progress";
 import { useNavigate } from "react-router-dom";
-import { getDriveFolders, getDriveFolderTree, importDriveFolders } from "./services/driveService";
+import { getDriveFolders, searchDriveFolders as searchDriveFoldersApi, importDriveFolders } from "./services/driveService";
 import type { DriveFolder, DriveFolderSearchResult, DriveFolderTree } from "./types/drive";
+import {
+  getTelegramChannels,
+  importTelegramChannel,
+  getTelegramAuthStatus,
+  startTelegram,
+  sendTelegramPhone,
+  sendTelegramCode,
+  sendTelegramPassword,
+  type TelegramChannel,
+  type TelegramAuthStatus,
+} from './services/telegramService'
 
 async function apiFetch(path: string, options: RequestInit = {}) {
   return fetch(`${API_URL}${path}`, {
@@ -39,6 +50,7 @@ export default function App() {
   const [driveImportError, setDriveImportError] = useState('')
   const [apiOnline, setApiOnline] = useState(false)
   const [driveConnected, setDriveConnected] = useState(false)
+  const [telegramConnected, setTelegramConnected] = useState(false)
   const [driveFolders, setDriveFolders] = useState<DriveFolder[]>([])
   const [driveLoading, setDriveLoading] = useState(false)
   const [selectedDriveFolders, setSelectedDriveFolders] = useState<DriveFolder[]>([])
@@ -46,11 +58,31 @@ export default function App() {
   const [importingDrive, setImportingDrive] = useState(false)
   const [driveSearchResults, setDriveSearchResults] = useState<DriveFolderSearchResult[]>([])
   const [driveSearchLoading, setDriveSearchLoading] = useState(false)
+  const [driveGlobalSearchActive, setDriveGlobalSearchActive] = useState(false)
   const [driveCreatedCourseId, setDriveCreatedCourseId] = useState<number | null>(null)
   const [driveError, setDriveError] = useState('')
   const [showDriveExplorer, setShowDriveExplorer] = useState(false)
   const [folderPath, setFolderPath] = useState<DriveFolder[]>([])
   const [driveQuery, setDriveQuery] = useState('')
+  const [showTelegramImport, setShowTelegramImport] = useState(false)
+  const [telegramChannels, setTelegramChannels] = useState<TelegramChannel[]>([])
+  const [telegramLoading, setTelegramLoading] = useState(false)
+  const [telegramError, setTelegramError] = useState('')
+  const [selectedTelegramChannel, setSelectedTelegramChannel] = useState<TelegramChannel | null>(null)
+  const [telegramQuery, setTelegramQuery] = useState('')
+  const [showTelegramImportModal, setShowTelegramImportModal] = useState(false)
+  const [telegramCourseTitle, setTelegramCourseTitle] = useState('')
+  const [telegramCourseDescription, setTelegramCourseDescription] = useState('')
+  const [telegramImporting, setTelegramImporting] = useState(false)
+  const [telegramImportError, setTelegramImportError] = useState('')
+  const [telegramCreatedCourseId, setTelegramCreatedCourseId] = useState<number | null>(null)
+  const [telegramAuthStatus, setTelegramAuthStatus] = useState<TelegramAuthStatus | null>(null)
+  const [telegramPhone, setTelegramPhone] = useState('')
+  const [telegramCode, setTelegramCode] = useState('')
+  const [telegramPassword, setTelegramPassword] = useState('')
+  const [telegramAuthLoading, setTelegramAuthLoading] = useState(false)
+  const [telegramAuthError, setTelegramAuthError] = useState('')
+
   const [courseProgress, setCourseProgress] = useState<
     Record<number, CourseProgress>
   >({});
@@ -81,6 +113,93 @@ export default function App() {
     }
   }
 
+  async function loadTelegramChannels() {
+    setTelegramLoading(true)
+    setTelegramError('')
+
+    try {
+      const channels = await getTelegramChannels()
+      setTelegramChannels(channels)
+    } catch (error) {
+      setTelegramError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao carregar canais do Telegram.'
+      )
+    } finally {
+      setTelegramLoading(false)
+    }
+  }
+
+  async function handleTelegramPhone() {
+    setTelegramAuthLoading(true)
+    setTelegramAuthError('')
+
+    try {
+      const status = await sendTelegramPhone(telegramPhone)
+      setTelegramAuthStatus(status)
+    } catch (error) {
+      setTelegramAuthError(
+        error instanceof Error ? error.message : 'Erro ao enviar telefone.'
+      )
+    } finally {
+      setTelegramAuthLoading(false)
+    }
+  }
+
+  async function handleTelegramCode() {
+    setTelegramAuthLoading(true)
+    setTelegramAuthError('')
+
+    try {
+      const status = await sendTelegramCode(telegramCode)
+      setTelegramAuthStatus(status)
+
+      if (status.status === 'CONNECTED') {
+        setTelegramConnected(true)
+        await loadTelegramChannels()
+      }
+    } catch (error) {
+      setTelegramAuthError(
+        error instanceof Error ? error.message : 'Erro ao validar código.'
+      )
+    } finally {
+      setTelegramAuthLoading(false)
+    }
+  }
+
+  async function handleTelegramPassword() {
+    setTelegramAuthLoading(true)
+    setTelegramAuthError('')
+
+    try {
+      const status = await sendTelegramPassword(telegramPassword)
+      setTelegramAuthStatus(status)
+
+      if (status.status === 'CONNECTED') {
+        setTelegramConnected(true)
+        await loadTelegramChannels()
+      }
+    } catch (error) {
+      setTelegramAuthError(
+        error instanceof Error ? error.message : 'Erro ao validar senha.'
+      )
+    } finally {
+      setTelegramAuthLoading(false)
+    }
+  }
+
+  function startTelegramImport() {
+    if (!selectedTelegramChannel) {
+      return
+    }
+
+    setTelegramCourseTitle(selectedTelegramChannel.title)
+    setTelegramCourseDescription('')
+    setTelegramImportError('')
+    setShowTelegramImportModal(true)
+  }
+
   function openFolder(folder: DriveFolder) {
     setFolderPath(current => [...current, folder])
     loadDriveFolders(folder.id)
@@ -108,51 +227,24 @@ export default function App() {
     })
   }
 
+  const filteredDriveFolders = driveFolders.filter(folder =>
+    folder.name.toLowerCase().includes(driveQuery.trim().toLowerCase())
+  )
+
   async function searchDriveFolders() {
-    const searchTerm = driveQuery.trim().toLowerCase()
+    const searchTerm = driveQuery.trim()
 
     if (!searchTerm) {
       setDriveSearchResults([])
       return
     }
 
+    setDriveGlobalSearchActive(true)
     setDriveSearchLoading(true)
     setDriveError('')
 
     try {
-      // Busca todas as pastas compartilhadas na raiz.
-      const roots = await getDriveFolders()
-
-      // Carrega a árvore completa de cada pasta compartilhada.
-      const trees = await Promise.all(
-        roots.map(folder => getDriveFolderTree(folder.id))
-      )
-
-      const results: DriveFolderSearchResult[] = []
-
-      function traverseTree(
-        folder: DriveFolderTree,
-        parentPath: string
-      ) {
-        const currentPath = parentPath
-          ? `${parentPath} / ${folder.name}`
-          : folder.name
-
-        if (folder.name.toLowerCase().includes(searchTerm)) {
-          results.push({
-            id: folder.id,
-            name: folder.name,
-            path: currentPath,
-          })
-        }
-
-        folder.children.forEach(child => {
-          traverseTree(child, currentPath)
-        })
-      }
-
-      trees.forEach(tree => traverseTree(tree, ''))
-
+      const results = await searchDriveFoldersApi(searchTerm)
       setDriveSearchResults(results)
     } catch (error) {
       setDriveError(
@@ -245,6 +337,81 @@ export default function App() {
     }
   }
 
+  async function confirmTelegramImport(e: FormEvent) {
+    e.preventDefault()
+
+    if (!telegramCourseTitle.trim() || !selectedTelegramChannel) {
+      return
+    }
+
+    setTelegramImporting(true)
+    setTelegramImportError('')
+
+    try {
+      let courseId = telegramCreatedCourseId
+
+      // 1. Cria o curso, caso ainda não tenha sido criado.
+      if (courseId === null) {
+        const response = await apiFetch('/courses', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: telegramCourseTitle,
+            description: telegramCourseDescription,
+          }),
+        })
+
+        if (!response.ok) {
+          throw new Error('Não foi possível criar o curso.')
+        }
+
+        const created: CourseSummary = await response.json()
+
+        courseId = created.id
+        setTelegramCreatedCourseId(created.id)
+      }
+
+      // 2. Importa o canal no curso.
+      const result = await importTelegramChannel(
+        courseId,
+        selectedTelegramChannel.id
+      )
+
+      // 3. Atualiza a biblioteca.
+      const coursesResponse = await apiFetch('/courses')
+
+      if (!coursesResponse.ok) {
+        throw new Error(
+          'Canal importado, mas não foi possível atualizar a biblioteca.'
+        )
+      }
+
+      const updatedCourses: CourseSummary[] = await coursesResponse.json()
+      setCourses(updatedCourses)
+
+      // 4. Limpa os estados.
+      setShowTelegramImportModal(false)
+      setSelectedTelegramChannel(null)
+      setTelegramCourseTitle('')
+      setTelegramCourseDescription('')
+      setTelegramCreatedCourseId(null)
+
+      alert(
+        `Curso criado com sucesso!\n\nCanal: ${result.channelName}\nAulas importadas: ${result.importedLessons}`
+      )
+    } catch (error) {
+      setTelegramImportError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao importar o canal do Telegram.'
+      )
+    } finally {
+      setTelegramImporting(false)
+    }
+  }
+
   useEffect(() => {
     fetch(`${API_URL}/courses`, { credentials: 'include' })
       .then(r => {
@@ -267,7 +434,41 @@ export default function App() {
         }
       })
       .catch(() => setDriveConnected(false))
+
   }, [])
+
+  useEffect(() => {
+    if (!showTelegramImport || telegramConnected) {
+      return
+    }
+
+    let checking = false
+
+    const checkTelegramStatus = async () => {
+      if (checking) return
+
+      checking = true
+
+      try {
+        const status = await getTelegramAuthStatus()
+
+        setTelegramAuthStatus(status)
+
+        if (status.status === 'CONNECTED') {
+          setTelegramConnected(true)
+          await loadTelegramChannels()
+        }
+      } catch (error) {
+        console.error('Erro ao atualizar status do Telegram:', error)
+      } finally {
+        checking = false
+      }
+    }
+
+    const interval = setInterval(checkTelegramStatus, 1500)
+
+    return () => clearInterval(interval)
+  }, [showTelegramImport, telegramConnected])
 
   useEffect(() => {
     let cancelled = false;
@@ -444,12 +645,19 @@ export default function App() {
     }
   }
 
+  const filteredTelegramChannels = telegramChannels.filter(channel =>
+    channel.title
+      .toLowerCase()
+      .includes(telegramQuery.trim().toLowerCase())
+  )
+
   return (
     <AppLayout
       dark={dark}
       onToggleTheme={() => setDark(!dark)}
       apiOnline={apiOnline}
       driveConnected={driveConnected}
+      telegramConnected={telegramConnected}
       pageTitle="Visão geral"
     >
       <section className="content">
@@ -619,8 +827,7 @@ export default function App() {
               if (driveConnected) {
                 setShowDriveExplorer(!showDriveExplorer)
               } else {
-                window.location.href =
-                  'http://localhost:8080/oauth2/authorization/google'
+                window.location.href = '/oauth2/authorization/google'
               }
             }}
           >
@@ -628,6 +835,233 @@ export default function App() {
             <ChevronRight size={16} />
           </button>
         </div>
+
+        <div className="drive-banner">
+          <div className="drive-banner-icon">
+            <Send size={23} />
+          </div>
+
+          <div>
+            <strong>Seus cursos estão no Telegram?</strong>
+            <p>Selecione um canal da sua conta e importe as aulas para sua biblioteca.</p>
+          </div>
+
+          <button
+            className="outline-btn"
+            onClick={async () => {
+              if (showTelegramImport) {
+                setShowTelegramImport(false)
+                return
+              }
+
+              setShowTelegramImport(true)
+              setTelegramAuthLoading(true)
+              setTelegramAuthError('')
+
+              try {
+                await startTelegram()
+                const status = await getTelegramAuthStatus()
+
+                setTelegramAuthStatus(status)
+                setTelegramConnected(status.status === 'CONNECTED')
+
+                if (status.status === 'CONNECTED') {
+                  await loadTelegramChannels()
+                }
+              } catch (error) {
+                setTelegramAuthError(
+                  error instanceof Error
+                    ? error.message
+                    : 'Não foi possível consultar a autenticação do Telegram.'
+                )
+              } finally {
+                setTelegramAuthLoading(false)
+              }
+            }}
+          >
+            Importar do Telegram
+            <ChevronRight size={16} />
+          </button>
+        </div>
+
+        {showTelegramImport && (
+          <div className="drive-explorer">
+            {!telegramConnected && (
+              <div className="telegram-auth">
+                <div className="section-heading">
+                  <div>
+                    <h2>Conectar ao Telegram</h2>
+                    <p>
+                      Autentique sua conta para importar canais e aulas.
+                    </p>
+                  </div>
+                </div>
+
+                {telegramAuthLoading && <p>Verificando autenticação...</p>}
+
+                {telegramAuthError && (
+                  <p className="drive-error">{telegramAuthError}</p>
+                )}
+
+                {telegramAuthStatus?.status === 'WAITING_PHONE' && (
+                  <div className="drive-search-row">
+                    <input
+                      type="tel"
+                      className="drive-search"
+                      placeholder="Telefone com código do país (ex.: +5511999999999)"
+                      value={telegramPhone}
+                      onChange={e => setTelegramPhone(e.target.value)}
+                    />
+                    <button
+                      className="primary-btn"
+                      onClick={handleTelegramPhone}
+                      disabled={telegramAuthLoading || !telegramPhone.trim()}
+                    >
+                      Enviar telefone
+                    </button>
+                  </div>
+                )}
+
+                {telegramAuthStatus?.status === 'WAITING_CODE' && (
+                  <div className="drive-search-row">
+                    <input
+                      type="text"
+                      className="drive-search"
+                      placeholder="Código recebido pelo Telegram"
+                      value={telegramCode}
+                      onChange={e => setTelegramCode(e.target.value)}
+                    />
+                    <button
+                      className="primary-btn"
+                      onClick={handleTelegramCode}
+                      disabled={telegramAuthLoading || !telegramCode.trim()}
+                    >
+                      Validar código
+                    </button>
+                  </div>
+                )}
+
+                {telegramAuthStatus?.status === 'WAITING_PASSWORD' && (
+                  <div className="drive-search-row">
+                    <input
+                      type="password"
+                      className="drive-search"
+                      placeholder="Senha de verificação em duas etapas"
+                      value={telegramPassword}
+                      onChange={e => setTelegramPassword(e.target.value)}
+                    />
+                    <button
+                      className="primary-btn"
+                      onClick={handleTelegramPassword}
+                      disabled={telegramAuthLoading || !telegramPassword.trim()}
+                    >
+                      Validar senha
+                    </button>
+                  </div>
+                )}
+
+                {telegramAuthStatus &&
+                  !['WAITING_PHONE', 'WAITING_CODE', 'WAITING_PASSWORD', 'CONNECTED'].includes(
+                    telegramAuthStatus.status
+                  ) && (
+                    <p>{telegramAuthStatus.message || 'Aguardando inicialização do Telegram...'}</p>
+                  )}
+              </div>
+            )}
+            {telegramConnected && (
+              <>
+                <div className="section-heading">
+                  <div>
+                    <h2>Canais do Telegram</h2>
+                    <p>Selecione o canal que deseja importar.</p>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span className="course-count">
+                      {telegramChannels.length} canais
+                    </span>
+
+                    {selectedTelegramChannel && (
+                      <button
+                        className="primary-btn"
+                        onClick={startTelegramImport}
+                      >
+                        Importar canal
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="drive-search-row">
+                  <input
+                    type="text"
+                    className="drive-search"
+                    placeholder="Buscar canal pelo nome..."
+                    value={telegramQuery}
+                    onChange={e => setTelegramQuery(e.target.value)}
+                  />
+
+                  {telegramQuery && (
+                    <button
+                      type="button"
+                      className="outline-btn"
+                      onClick={() => setTelegramQuery('')}
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+
+                {telegramLoading && <p>Carregando canais...</p>}
+
+                {telegramError && (
+                  <p className="drive-error">{telegramError}</p>
+                )}
+
+                {!telegramLoading && !telegramError && (
+                  <div className="drive-folder-grid">
+                    {filteredTelegramChannels.map(channel => {
+                      const selected = selectedTelegramChannel?.id === channel.id
+
+                      return (
+                        <div className="drive-folder" key={channel.id}>
+                          <div className="drive-folder-result">
+                            <Send size={25} />
+                            <div>
+                              <strong>{channel.title}</strong>
+                              <small>ID: {channel.id}</small>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="drive-folder-select"
+                            onClick={() =>
+                              setSelectedTelegramChannel(
+                                selected ? null : channel
+                              )
+                            }
+                          >
+                            {selected ? 'Selecionado ✓' : 'Selecionar'}
+                          </button>
+                        </div>
+                      )
+                    })}
+
+                    {filteredTelegramChannels.length === 0 && (
+                      <p>
+                        {telegramQuery
+                          ? 'Nenhum canal encontrado com esse nome.'
+                          : 'Nenhum canal encontrado na sua conta Telegram.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+
         {showDriveExplorer && (
           <div className="drive-explorer">
             <div className="section-heading">
@@ -647,6 +1081,7 @@ export default function App() {
                     onChange={e => {
                       setDriveQuery(e.target.value)
                       setDriveSearchResults([])
+                       setDriveGlobalSearchActive(false)
                     }}
                     onKeyDown={e => {
                       if (e.key === 'Enter') {
@@ -672,6 +1107,7 @@ export default function App() {
                       onClick={() => {
                         setDriveQuery('')
                         setDriveSearchResults([])
+                       setDriveGlobalSearchActive(false)
                       }}
                     >
                       Limpar
@@ -709,7 +1145,7 @@ export default function App() {
 
             {!driveLoading && !driveError && (
               <>
-                {driveQuery.trim() ? (
+                {driveGlobalSearchActive ? (
                   <div className="drive-folder-grid">
                     {driveSearchResults.map(result => {
                       const selected = selectedDriveFolders.some(
@@ -752,7 +1188,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="drive-folder-grid">
-                    {driveFolders.map(folder => {
+                    {filteredDriveFolders.map(folder => {
                       const selected = selectedDriveFolders.some(
                         item => item.id === folder.id
                       )
@@ -782,8 +1218,8 @@ export default function App() {
                       )
                     })}
 
-                    {driveFolders.length === 0 && (
-                      <p>Nenhuma pasta encontrada.</p>
+                    {filteredDriveFolders.length === 0 && (
+                      <p>Nenhuma pasta encontrada nesta listagem.</p>
                     )}
                   </div>
                 )}
@@ -873,6 +1309,78 @@ export default function App() {
               type="button"
               disabled={importingDrive}
               onClick={() => setShowDriveImport(false)}
+            >
+              Cancelar
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showTelegramImportModal && selectedTelegramChannel && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!telegramImporting) {
+              setShowTelegramImportModal(false)
+            }
+          }}
+        >
+          <form
+            className="modal"
+            onSubmit={confirmTelegramImport}
+            onClick={e => e.stopPropagation()}
+          >
+            <h2>Importar curso do Telegram</h2>
+
+            <p>
+              O canal selecionado será importado como um módulo com suas aulas.
+            </p>
+
+            <div className="selected-folders-list">
+              <strong>Canal selecionado</strong>
+
+              <div className="selected-folder-item">
+                <Send size={17} />
+                <span>{selectedTelegramChannel.title}</span>
+              </div>
+            </div>
+
+            <label>
+              Nome do curso
+              <input
+                required
+                value={telegramCourseTitle}
+                onChange={e => setTelegramCourseTitle(e.target.value)}
+                placeholder="Ex.: Curso de System Design"
+              />
+            </label>
+
+            <label>
+              Descrição
+              <textarea
+                value={telegramCourseDescription}
+                onChange={e => setTelegramCourseDescription(e.target.value)}
+                placeholder="Descrição do curso (opcional)"
+              />
+            </label>
+
+            {telegramImportError && (
+              <p className="drive-error">{telegramImportError}</p>
+            )}
+
+            <button
+              className="primary-btn full"
+              type="submit"
+              disabled={telegramImporting}
+            >
+              {telegramImporting ? 'Importando...' : 'Criar curso e importar'}
+            </button>
+
+            <button
+              className="outline-btn full"
+              type="button"
+              disabled={telegramImporting}
+              onClick={() => setShowTelegramImportModal(false)}
             >
               Cancelar
             </button>

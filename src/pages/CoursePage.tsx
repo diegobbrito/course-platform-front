@@ -17,6 +17,8 @@ import {
 
 import {
     startTelegram,
+    previewTelegramCourseStructure,
+    applyTelegramCourseStructure,
     getTelegramAuthStatus
 } from "../services/telegramService";
 
@@ -26,6 +28,8 @@ import type {
     Lesson,
     ModuleMaterial
 } from "../types/course";
+
+import type { TelegramStructurePreview } from '../services/telegramService';
 
 interface LessonProgressInfo {
     positionSeconds: number;
@@ -93,6 +97,13 @@ export default function CoursePage() {
     const resumedLessonId = useRef<number | null>(null);
     const changingLesson = useRef(false);
     const progressSaveQueues = useRef<Map<number, Promise<void>>>(new Map());
+
+    const [structureEditorOpen, setStructureEditorOpen] = useState(false);
+    const [structureText, setStructureText] = useState('');
+    const [structurePreview, setStructurePreview] = useState<TelegramStructurePreview | null>(null);
+    const [structureLoading, setStructureLoading] = useState(false);
+    const [structureApplying, setStructureApplying] = useState(false);
+    const [structureError, setStructureError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!id || !selectedLesson) {
@@ -515,6 +526,91 @@ export default function CoursePage() {
         }
     }
 
+    async function handlePreviewStructure() {
+        if (!course) return;
+
+        setStructureLoading(true);
+        setStructureError(null);
+        setStructurePreview(null);
+
+        try {
+            const preview = await previewTelegramCourseStructure(
+                course.id,
+                structureText
+            );
+
+            setStructurePreview(preview);
+        } catch (error) {
+            setStructureError(
+                error instanceof Error
+                    ? error.message
+                    : 'Erro ao gerar prévia da estrutura.'
+            );
+        } finally {
+            setStructureLoading(false);
+        }
+    }
+
+    async function handleApplyStructure() {
+        if (!course || !structurePreview) return;
+
+        const hasErrors =
+            structurePreview.totalUnmatchedCodes > 0 ||
+            structurePreview.totalLessonsOutsideStructure > 0 ||
+            structurePreview.duplicateStructureCodes.length > 0 ||
+            structurePreview.duplicateLessonCodes.length > 0;
+
+        if (hasErrors) {
+            setStructureError(
+                'Corrija os problemas apontados na prévia antes de aplicar.'
+            );
+            return;
+        }
+
+        const confirmed = window.confirm(
+            'Tem certeza de que deseja reorganizar a estrutura deste curso?'
+        );
+
+        if (!confirmed) return;
+
+        setStructureApplying(true);
+        setStructureError(null);
+
+        const previousLessonId = selectedLesson?.id;
+
+        try {
+            await applyTelegramCourseStructure(course.id, structureText);
+
+            const updatedCourse = await getCourseContent(course.id);
+
+            setCourse(updatedCourse);
+            setLessonProgress(buildLessonProgress(updatedCourse.modules));
+
+            if (previousLessonId) {
+                const updatedLessons = flattenLessons(updatedCourse.modules);
+                const updatedSelectedLesson = updatedLessons.find(
+                    lesson => lesson.id === previousLessonId
+                );
+
+                if (updatedSelectedLesson) {
+                    setSelectedLesson(updatedSelectedLesson);
+                }
+            }
+
+            setStructurePreview(null);
+            setStructureEditorOpen(false);
+            setStructureText('');
+        } catch (error) {
+            setStructureError(
+                error instanceof Error
+                    ? error.message
+                    : 'Erro ao aplicar a estrutura do curso.'
+            );
+        } finally {
+            setStructureApplying(false);
+        }
+    }
+
     async function toggleLessonCompletion() {
         if (!selectedLesson) return;
 
@@ -732,81 +828,81 @@ export default function CoursePage() {
                                 ) : selectedLesson ? (
                                     <div className="course-player">
                                         {(selectedLesson.telegramChatId == null || selectedLesson.telegramMessageId == null || telegramLessonReady) ? (
-                                        <video
-                                            ref={videoRef}
-                                            key={selectedLesson.id}
-                                            className="video-player"
-                                            controls
-                                            preload="metadata"
-                                            playsInline
-                                            crossOrigin="use-credentials"
-                                            onLoadedMetadata={(event) => {
-                                                const video = event.currentTarget;
-                                                const savedRate = Number(
-                                                    localStorage.getItem("personal-lms-playback-rate")
-                                                );
+                                            <video
+                                                ref={videoRef}
+                                                key={selectedLesson.id}
+                                                className="video-player"
+                                                controls
+                                                preload="metadata"
+                                                playsInline
+                                                crossOrigin="use-credentials"
+                                                onLoadedMetadata={(event) => {
+                                                    const video = event.currentTarget;
+                                                    const savedRate = Number(
+                                                        localStorage.getItem("personal-lms-playback-rate")
+                                                    );
 
-                                                if (Number.isFinite(savedRate) && savedRate >= 0.25 && savedRate <= 5) {
-                                                    video.playbackRate = savedRate;
-                                                }
+                                                    if (Number.isFinite(savedRate) && savedRate >= 0.25 && savedRate <= 5) {
+                                                        video.playbackRate = savedRate;
+                                                    }
 
-                                                setMetadataLoadedLessonId(selectedLesson.id);
-                                            }}
-                                            onRateChange={(event) => {
-                                                localStorage.setItem(
-                                                    "personal-lms-playback-rate",
-                                                    String(event.currentTarget.playbackRate)
-                                                );
-                                            }}
-                                            onTimeUpdate={(event) => {
-                                                saveProgress(
-                                                    event.currentTarget,
-                                                    selectedLesson.id
-                                                );
-                                            }}
-                                            onPause={(event) => {
-                                                saveProgress(
-                                                    event.currentTarget,
-                                                    selectedLesson.id,
-                                                    undefined,
-                                                    true
-                                                );
-                                            }}
-                                            onEnded={() => {
-                                                if (nextLesson) {
-                                                    void changeLesson(nextLesson, true);
-                                                } else {
-                                                    void saveProgress(
-                                                        videoRef.current!,
+                                                    setMetadataLoadedLessonId(selectedLesson.id);
+                                                }}
+                                                onRateChange={(event) => {
+                                                    localStorage.setItem(
+                                                        "personal-lms-playback-rate",
+                                                        String(event.currentTarget.playbackRate)
+                                                    );
+                                                }}
+                                                onTimeUpdate={(event) => {
+                                                    saveProgress(
+                                                        event.currentTarget,
+                                                        selectedLesson.id
+                                                    );
+                                                }}
+                                                onPause={(event) => {
+                                                    saveProgress(
+                                                        event.currentTarget,
                                                         selectedLesson.id,
-                                                        true,
+                                                        undefined,
                                                         true
                                                     );
-                                                }
-                                            }}
-                                        >
-                                            <source
-                                                src={
-                                                    selectedLesson.telegramChatId != null
-                                                        && selectedLesson.telegramMessageId != null
-                                                        ? `${API_URL}/telegram/lessons/${selectedLesson.id}/stream`
-                                                        : `${API_URL}/google/files/${selectedLesson.driveFileId}/stream`
-                                                }
-                                                type={selectedLesson.mimeType ?? "video/mp4"}
-                                            />
-
-                                            {selectedLesson.subtitleDriveFileId && (
-                                                <track
-                                                    kind="subtitles"
-                                                    src={`${API_URL}/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
-                                                    srcLang="pt-BR"
-                                                    label="Português"
-                                                    default
+                                                }}
+                                                onEnded={() => {
+                                                    if (nextLesson) {
+                                                        void changeLesson(nextLesson, true);
+                                                    } else {
+                                                        void saveProgress(
+                                                            videoRef.current!,
+                                                            selectedLesson.id,
+                                                            true,
+                                                            true
+                                                        );
+                                                    }
+                                                }}
+                                            >
+                                                <source
+                                                    src={
+                                                        selectedLesson.telegramChatId != null
+                                                            && selectedLesson.telegramMessageId != null
+                                                            ? `${API_URL}/telegram/lessons/${selectedLesson.id}/stream`
+                                                            : `${API_URL}/google/files/${selectedLesson.driveFileId}/stream`
+                                                    }
+                                                    type={selectedLesson.mimeType ?? "video/mp4"}
                                                 />
-                                            )}
 
-                                            Seu navegador não suporta reprodução de vídeo.
-                                        </video>
+                                                {selectedLesson.subtitleDriveFileId && (
+                                                    <track
+                                                        kind="subtitles"
+                                                        src={`${API_URL}/google/files/${selectedLesson.subtitleDriveFileId}/subtitle`}
+                                                        srcLang="pt-BR"
+                                                        label="Português"
+                                                        default
+                                                    />
+                                                )}
+
+                                                Seu navegador não suporta reprodução de vídeo.
+                                            </video>
                                         ) : (
                                             <div className="course-player-empty" role="status">
                                                 <PlayCircle size={48} />
@@ -885,7 +981,179 @@ export default function CoursePage() {
                                 <div className="course-sidebar-header">
                                     <h2>Conteúdo do curso</h2>
                                     <span>{course.modules.length} módulos principais</span>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setStructureEditorOpen(open => !open);
+                                            setStructureError(null);
+                                            setStructurePreview(null);
+                                        }}
+                                    >
+                                        {structureEditorOpen ? 'Fechar reorganização' : 'Reorganizar estrutura'}
+                                    </button>
                                 </div>
+
+                                {structureEditorOpen && (
+                                    <div className="structure-editor">
+                                        <h3>Reorganizar estrutura do curso</h3>
+
+                                        <p>
+                                            Informe a nova organização dos módulos, submódulos e aulas.
+                                            Utilize os códigos das aulas importadas do Telegram.
+                                        </p>
+
+                                        <textarea
+                                            value={structureText}
+                                            onChange={event => {
+                                                setStructureText(event.target.value);
+                                                setStructurePreview(null);
+                                                setStructureError(null);
+                                            }}
+                                            placeholder={`# Módulo 1
+
+                                                - #A001
+                                                - #A002
+
+                                                ## Submódulo 1.1
+
+                                                - #A003
+
+                                                # Módulo 2
+
+                                                - #A004`}
+                                            rows={12}
+                                        />
+
+                                        <button
+                                            type="button"
+                                            onClick={() => void handlePreviewStructure()}
+                                            disabled={structureLoading || !structureText.trim()}
+                                        >
+                                            {structureLoading ? 'Gerando prévia...' : 'Gerar prévia'}
+                                        </button>
+
+                                        {structureError && (
+                                            <p className="structure-error">{structureError}</p>
+                                        )}
+
+                                        {structurePreview && (
+                                            <div className="structure-preview">
+                                                <div className="structure-preview-content">
+                                                    <h3>Prévia da reorganização</h3>
+
+                                                <p>
+                                                    Módulos: {structurePreview.totalModules} |
+                                                    Submódulos: {structurePreview.totalSubmodules} |
+                                                    Aulas identificadas: {structurePreview.totalMatchedLessons}
+                                                </p>
+
+                                                <p>
+                                                    Códigos informados: {structurePreview.totalCodes} |
+                                                    Códigos não encontrados: {structurePreview.totalUnmatchedCodes} |
+                                                    Aulas fora da estrutura: {structurePreview.totalLessonsOutsideStructure}
+                                                </p>
+
+                                                {(structurePreview.duplicateStructureCodes.length > 0 ||
+                                                    structurePreview.duplicateLessonCodes.length > 0 ||
+                                                    structurePreview.totalUnmatchedCodes > 0 ||
+                                                    structurePreview.totalLessonsOutsideStructure > 0) && (
+                                                        <div className="structure-error">
+                                                            <strong>Existem inconsistências que precisam ser corrigidas.</strong>
+
+                                                            {structurePreview.duplicateStructureCodes.length > 0 && (
+                                                                <p>
+                                                                    Códigos repetidos no texto: {' '}
+                                                                    {structurePreview.duplicateStructureCodes.join(', ')}
+                                                                </p>
+                                                            )}
+
+                                                            {structurePreview.duplicateLessonCodes.length > 0 && (
+                                                                <p>
+                                                                    Códigos repetidos nas aulas: {' '}
+                                                                    {structurePreview.duplicateLessonCodes.join(', ')}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    )}
+
+                                                {structurePreview.modules.map((module, moduleIndex) => (
+                                                    <div key={`${module.title}-${moduleIndex}`}>
+                                                        <h4>{module.title}</h4>
+
+                                                        {module.lessons.map(lesson => (
+                                                            <p key={lesson.lessonId}>
+                                                                {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+    ''
+)}
+                                                            </p>
+                                                        ))}
+
+                                                        {module.unmatchedCodes.length > 0 && (
+                                                            <p className="structure-error">
+                                                                Códigos não encontrados: {module.unmatchedCodes.join(', ')}
+                                                            </p>
+                                                        )}
+
+                                                        {module.submodules.map((submodule, submoduleIndex) => (
+                                                            <div key={`${submodule.title}-${submoduleIndex}`}>
+                                                                <h5>{submodule.title}</h5>
+
+                                                                {submodule.lessons.map(lesson => (
+                                                                    <p key={lesson.lessonId}>
+                                                                        {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+    ''
+)}
+                                                                    </p>
+                                                                ))}
+
+                                                                {submodule.unmatchedCodes.length > 0 && (
+                                                                    <p className="structure-error">
+                                                                        Códigos não encontrados: {submodule.unmatchedCodes.join(', ')}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ))}
+
+                                                {structurePreview.lessonsOutsideStructure.length > 0 && (
+                                                    <div>
+                                                        <h4>Aulas que ficaram fora da estrutura</h4>
+
+                                                        {structurePreview.lessonsOutsideStructure.map(lesson => (
+                                                            <p key={lesson.lessonId}>
+                                                                {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+    ''
+)}
+                                                            </p>
+                                                        ))}
+                                                    </div>
+                                                )}
+
+                                                </div>
+
+                                                <button
+                                                    className="structure-confirm-button"
+                                                    type="button"
+                                                    onClick={() => void handleApplyStructure()}
+                                                    disabled={
+                                                        structureApplying ||
+                                                        structurePreview.totalUnmatchedCodes > 0 ||
+                                                        structurePreview.totalLessonsOutsideStructure > 0 ||
+                                                        structurePreview.duplicateStructureCodes.length > 0 ||
+                                                        structurePreview.duplicateLessonCodes.length > 0
+                                                    }
+                                                >
+                                                    {structureApplying ? 'Aplicando...' : 'Confirmar reorganização'}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 <section className="course-content">
                                     {course.modules.map(module => (
