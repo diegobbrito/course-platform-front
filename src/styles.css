@@ -29,8 +29,9 @@ body {
 }
 
 .app {
-    min-height: 100vh;
+    height: 100vh;
     display: flex;
+    overflow: hidden;
     background: var(--bg);
     color: var(--text)
 }
@@ -47,12 +48,15 @@ body {
 
 .sidebar {
     width: 244px;
+    height: 100%;
+    box-sizing: border-box;
     background: var(--panel);
     border-right: 1px solid var(--line);
     padding: 27px 18px;
     display: flex;
     flex-direction: column;
-    flex-shrink: 0
+    flex-shrink: 0;
+    overflow-y: auto;
 }
 
 .brand {
@@ -174,7 +178,9 @@ body {
 
 .main {
     flex: 1;
-    min-width: 0
+    min-width: 0;
+    height: 100%;
+    overflow-y: auto;
 }
 
 .topbar {
@@ -1700,16 +1706,23 @@ body {
 }
 
 .lesson-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin: 12px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    flex-wrap: nowrap;
 }
 
 .lesson-title-row h2 {
-  margin: 0;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.lesson-title-row .lesson-completion-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .lesson-completion-btn {
@@ -1822,4 +1835,187 @@ body {
 
 .drive-folder-result small {
   overflow-wrap: anywhere;
+}
+
+/* Editor de reorganização da estrutura do curso */
+.course-sidebar:has(.structure-editor) .course-content {
+    display: none !important;
+}
+
+.course-sidebar .structure-editor {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 18px;
+    box-sizing: border-box;
+}
+
+.course-sidebar .structure-editor textarea {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+.course-sidebar .structure-editor > button {
+    display: block;
+    margin-top: 10px;
+    max-width: 100%;
+}
+
+.course-sidebar .structure-preview {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.course-sidebar .structure-preview p {
+    line-height: 1.5;
+}
+
+.course-sidebar .structure-editor::-webkit-scrollbar {
+    width: 6px;
+}
+
+.course-sidebar .structure-editor::-webkit-scrollbar-thumb {
+    background: var(--line);
+    border-radius: 10px;
+}
+
+/* Prévia com rolagem independente e confirmação fixa */
+.course-sidebar .structure-preview {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 12px;
+    overflow: hidden;
+}
+
+.course-sidebar .structure-preview-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 8px 8px 0;
+    overscroll-behavior: contain;
+}
+
+.course-sidebar .structure-confirm-button {
+    flex: 0 0 auto;
+    width: 100%;
+    margin-top: 0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+}
+
+.course-sidebar .structure-editor > button,
+.course-sidebar .structure-confirm-button {
+    min-height: 42px;
+    cursor: pointer;
+}
+
+.course-sidebar .structure-editor > button {
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+}
+
+.course-sidebar .structure-editor button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.course-sidebar .structure-preview-content::-webkit-scrollbar {
+    width: 6px;
+}
+
+.course-sidebar .structure-preview-content::-webkit-scrollbar-thumb {
+    background: var(--line);
+    border-radius: 10px;
+}
+
+/* Ajuste definitivo do editor de reorganização */
+.course-sidebar .structure-editor {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.course-sidebar .structure-editor textarea {
+    flex: 0 0 auto;
+    height: 110px;
+    min-height: 90px;
+    max-height: 130px;
+}
+
+.course-sidebar .structure-preview {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.course-sidebar .structure-preview-content {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+}
+
+.course-sidebar .structure-confirm-button {
+    flex: 0 0 auto;
+    width: 100%;
+    margin: 10px 0 0;
+}
+
+/* Botões no padrão visual do LMS */
+.course-sidebar-header button,
+.course-sidebar .structure-editor button {
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 9px 14px;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s, opacity 0.2s;
+}
+
+.course-sidebar-header button:hover,
+.course-sidebar .structure-editor button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.course-sidebar .structure-editor button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.course-sidebar .structure-editor .structure-confirm-button {
+    min-height: 42px;
+    font-weight: 600;
+}
+
+
+/* Compactar cabeçalho do editor de estrutura */
+.course-sidebar .structure-editor > h2,
+.course-sidebar .structure-editor > h3 {
+    font-size: 17px;
+    line-height: 1.3;
+    margin: 0 0 5px;
+}
+
+.course-sidebar .structure-editor > p {
+    font-size: 12px;
+    line-height: 1.4;
+    margin: 0 0 8px;
 }
