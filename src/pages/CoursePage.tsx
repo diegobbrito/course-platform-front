@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { PlayCircle } from "lucide-react";
@@ -19,8 +18,15 @@ import {
     startTelegram,
     previewTelegramCourseStructure,
     applyTelegramCourseStructure,
-    getTelegramAuthStatus
+    getTelegramAuthStatus,
+    previewTelegramLessonTitles,
+    applyTelegramLessonTitles
 } from "../services/telegramService";
+
+import type {
+    TelegramStructurePreview,
+    TelegramLessonTitleCleanupResponse
+} from '../services/telegramService';
 
 import type {
     Course,
@@ -28,8 +34,8 @@ import type {
     Lesson,
     ModuleMaterial
 } from "../types/course";
+import { updateLessonDisplayTitle } from "../services/lessonService";
 
-import type { TelegramStructurePreview } from '../services/telegramService';
 
 interface LessonProgressInfo {
     positionSeconds: number;
@@ -71,6 +77,26 @@ function flattenLessons(modules: CourseModule[]): Lesson[] {
     return lessons;
 }
 
+function updateLessonTitleInModules(
+    modules: CourseModule[],
+    lessonId: number,
+    title: string
+): CourseModule[] {
+    return modules.map(module => ({
+        ...module,
+        lessons: module.lessons.map(lesson =>
+            lesson.id === lessonId
+                ? { ...lesson, title }
+                : lesson
+        ),
+        childModules: updateLessonTitleInModules(
+            module.childModules,
+            lessonId,
+            title
+        )
+    }));
+}
+
 export default function CoursePage() {
     const { id } = useParams<{ id: string }>();
 
@@ -104,6 +130,14 @@ export default function CoursePage() {
     const [structureLoading, setStructureLoading] = useState(false);
     const [structureApplying, setStructureApplying] = useState(false);
     const [structureError, setStructureError] = useState<string | null>(null);
+
+    const [titleCleanupOpen, setTitleCleanupOpen] = useState(false);
+    const [textsToRemove, setTextsToRemove] = useState('');
+    const [titleCleanupPreview, setTitleCleanupPreview] = useState<TelegramLessonTitleCleanupResponse | null>(null);
+    const [titleCleanupLoading, setTitleCleanupLoading] = useState(false);
+    const [titleCleanupApplying, setTitleCleanupApplying] = useState(false);
+    const [titleCleanupError, setTitleCleanupError] = useState<string | null>(null);
+    const [convertLessonCodes, setConvertLessonCodes] = useState(true);
 
     useEffect(() => {
         if (!id || !selectedLesson) {
@@ -526,6 +560,48 @@ export default function CoursePage() {
         }
     }
 
+    async function handleUpdateLessonTitle(
+        lesson: Lesson,
+        newTitle: string
+    ) {
+        if (!course) return;
+
+        try {
+            const result = await updateLessonDisplayTitle(
+                lesson.id,
+                newTitle.trim() || null
+            );
+
+            const effectiveTitle = result.displayTitle?.trim() || lesson.title;
+
+            setCourse(previous => {
+                if (!previous) return previous;
+
+                return {
+                    ...previous,
+                    modules: updateLessonTitleInModules(
+                        previous.modules,
+                        lesson.id,
+                        effectiveTitle
+                    )
+                };
+            });
+
+            setSelectedLesson(previous =>
+                previous?.id === lesson.id
+                    ? { ...previous, title: effectiveTitle }
+                    : previous
+            );
+        } catch (error) {
+            console.error("Erro ao atualizar título da aula:", error);
+            alert(
+                error instanceof Error
+                    ? error.message
+                    : "Não foi possível atualizar o título da aula."
+            );
+        }
+    }
+
     async function handlePreviewStructure() {
         if (!course) return;
 
@@ -608,6 +684,95 @@ export default function CoursePage() {
             );
         } finally {
             setStructureApplying(false);
+        }
+    }
+
+    async function handlePreviewTitleCleanup() {
+        if (!course) return;
+
+        setTitleCleanupLoading(true);
+        setTitleCleanupError(null);
+        setTitleCleanupPreview(null);
+
+        try {
+            const texts = textsToRemove
+                .split('\n')
+                .map(text => text.trim())
+                .filter(Boolean);
+
+            const preview = await previewTelegramLessonTitles(
+                course.id,
+                texts,
+                convertLessonCodes
+            );
+
+            setTitleCleanupPreview(preview);
+        } catch (error) {
+            setTitleCleanupError(
+                error instanceof Error
+                    ? error.message
+                    : 'Erro ao gerar prévia da limpeza dos títulos.'
+            );
+        } finally {
+            setTitleCleanupLoading(false);
+        }
+    }
+
+    async function handleApplyTitleCleanup() {
+        if (!course || !titleCleanupPreview) return;
+
+        if (titleCleanupPreview.totalFound === 0) {
+            setTitleCleanupError('Nenhum título precisa ser alterado.');
+            return;
+        }
+
+        const confirmed = window.confirm(
+            `Deseja aplicar a limpeza em ${titleCleanupPreview.totalFound} aulas?`
+        );
+
+        if (!confirmed) return;
+
+        setTitleCleanupApplying(true);
+        setTitleCleanupError(null);
+
+        const previousLessonId = selectedLesson?.id;
+
+        try {
+            await applyTelegramLessonTitles(
+                course.id,
+                textsToRemove
+                    .split('\n')
+                    .map(text => text.trim())
+                    .filter(Boolean),
+                convertLessonCodes
+            );
+            const updatedCourse = await getCourseContent(course.id);
+
+            setCourse(updatedCourse);
+            setLessonProgress(buildLessonProgress(updatedCourse.modules));
+
+            if (previousLessonId) {
+                const updatedLessons = flattenLessons(updatedCourse.modules);
+                const updatedSelectedLesson = updatedLessons.find(
+                    lesson => lesson.id === previousLessonId
+                );
+
+                if (updatedSelectedLesson) {
+                    setSelectedLesson(updatedSelectedLesson);
+                }
+            }
+
+            setTitleCleanupPreview(null);
+            setTitleCleanupOpen(false);
+            setTextsToRemove('');
+        } catch (error) {
+            setTitleCleanupError(
+                error instanceof Error
+                    ? error.message
+                    : 'Erro ao aplicar a limpeza dos títulos.'
+            );
+        } finally {
+            setTitleCleanupApplying(false);
         }
     }
 
@@ -992,6 +1157,17 @@ export default function CoursePage() {
                                     >
                                         {structureEditorOpen ? 'Fechar reorganização' : 'Reorganizar estrutura'}
                                     </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTitleCleanupOpen(open => !open);
+                                            setTitleCleanupError(null);
+                                            setTitleCleanupPreview(null);
+                                        }}
+                                    >
+                                        {titleCleanupOpen ? 'Fechar limpeza' : 'Limpar títulos das aulas'}
+                                    </button>
                                 </div>
 
                                 {structureEditorOpen && (
@@ -1042,97 +1218,97 @@ export default function CoursePage() {
                                                 <div className="structure-preview-content">
                                                     <h3>Prévia da reorganização</h3>
 
-                                                <p>
-                                                    Módulos: {structurePreview.totalModules} |
-                                                    Submódulos: {structurePreview.totalSubmodules} |
-                                                    Aulas identificadas: {structurePreview.totalMatchedLessons}
-                                                </p>
+                                                    <p>
+                                                        Módulos: {structurePreview.totalModules} |
+                                                        Submódulos: {structurePreview.totalSubmodules} |
+                                                        Aulas identificadas: {structurePreview.totalMatchedLessons}
+                                                    </p>
 
-                                                <p>
-                                                    Códigos informados: {structurePreview.totalCodes} |
-                                                    Códigos não encontrados: {structurePreview.totalUnmatchedCodes} |
-                                                    Aulas fora da estrutura: {structurePreview.totalLessonsOutsideStructure}
-                                                </p>
+                                                    <p>
+                                                        Códigos informados: {structurePreview.totalCodes} |
+                                                        Códigos não encontrados: {structurePreview.totalUnmatchedCodes} |
+                                                        Aulas fora da estrutura: {structurePreview.totalLessonsOutsideStructure}
+                                                    </p>
 
-                                                {(structurePreview.duplicateStructureCodes.length > 0 ||
-                                                    structurePreview.duplicateLessonCodes.length > 0 ||
-                                                    structurePreview.totalUnmatchedCodes > 0 ||
-                                                    structurePreview.totalLessonsOutsideStructure > 0) && (
-                                                        <div className="structure-error">
-                                                            <strong>Existem inconsistências que precisam ser corrigidas.</strong>
+                                                    {(structurePreview.duplicateStructureCodes.length > 0 ||
+                                                        structurePreview.duplicateLessonCodes.length > 0 ||
+                                                        structurePreview.totalUnmatchedCodes > 0 ||
+                                                        structurePreview.totalLessonsOutsideStructure > 0) && (
+                                                            <div className="structure-error">
+                                                                <strong>Existem inconsistências que precisam ser corrigidas.</strong>
 
-                                                            {structurePreview.duplicateStructureCodes.length > 0 && (
-                                                                <p>
-                                                                    Códigos repetidos no texto: {' '}
-                                                                    {structurePreview.duplicateStructureCodes.join(', ')}
-                                                                </p>
-                                                            )}
-
-                                                            {structurePreview.duplicateLessonCodes.length > 0 && (
-                                                                <p>
-                                                                    Códigos repetidos nas aulas: {' '}
-                                                                    {structurePreview.duplicateLessonCodes.join(', ')}
-                                                                </p>
-                                                            )}
-                                                        </div>
-                                                    )}
-
-                                                {structurePreview.modules.map((module, moduleIndex) => (
-                                                    <div key={`${module.title}-${moduleIndex}`}>
-                                                        <h4>{module.title}</h4>
-
-                                                        {module.lessons.map(lesson => (
-                                                            <p key={lesson.lessonId}>
-                                                                {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
-    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
-    ''
-)}
-                                                            </p>
-                                                        ))}
-
-                                                        {module.unmatchedCodes.length > 0 && (
-                                                            <p className="structure-error">
-                                                                Códigos não encontrados: {module.unmatchedCodes.join(', ')}
-                                                            </p>
-                                                        )}
-
-                                                        {module.submodules.map((submodule, submoduleIndex) => (
-                                                            <div key={`${submodule.title}-${submoduleIndex}`}>
-                                                                <h5>{submodule.title}</h5>
-
-                                                                {submodule.lessons.map(lesson => (
-                                                                    <p key={lesson.lessonId}>
-                                                                        {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
-    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
-    ''
-)}
+                                                                {structurePreview.duplicateStructureCodes.length > 0 && (
+                                                                    <p>
+                                                                        Códigos repetidos no texto: {' '}
+                                                                        {structurePreview.duplicateStructureCodes.join(', ')}
                                                                     </p>
-                                                                ))}
+                                                                )}
 
-                                                                {submodule.unmatchedCodes.length > 0 && (
-                                                                    <p className="structure-error">
-                                                                        Códigos não encontrados: {submodule.unmatchedCodes.join(', ')}
+                                                                {structurePreview.duplicateLessonCodes.length > 0 && (
+                                                                    <p>
+                                                                        Códigos repetidos nas aulas: {' '}
+                                                                        {structurePreview.duplicateLessonCodes.join(', ')}
                                                                     </p>
                                                                 )}
                                                             </div>
-                                                        ))}
-                                                    </div>
-                                                ))}
+                                                        )}
 
-                                                {structurePreview.lessonsOutsideStructure.length > 0 && (
-                                                    <div>
-                                                        <h4>Aulas que ficaram fora da estrutura</h4>
+                                                    {structurePreview.modules.map((module, moduleIndex) => (
+                                                        <div key={`${module.title}-${moduleIndex}`}>
+                                                            <h4>{module.title}</h4>
 
-                                                        {structurePreview.lessonsOutsideStructure.map(lesson => (
-                                                            <p key={lesson.lessonId}>
-                                                                {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
-    new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
-    ''
-)}
-                                                            </p>
-                                                        ))}
-                                                    </div>
-                                                )}
+                                                            {module.lessons.map(lesson => (
+                                                                <p key={lesson.lessonId}>
+                                                                    {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+                                                                        new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+                                                                        ''
+                                                                    )}
+                                                                </p>
+                                                            ))}
+
+                                                            {module.unmatchedCodes.length > 0 && (
+                                                                <p className="structure-error">
+                                                                    Códigos não encontrados: {module.unmatchedCodes.join(', ')}
+                                                                </p>
+                                                            )}
+
+                                                            {module.submodules.map((submodule, submoduleIndex) => (
+                                                                <div key={`${submodule.title}-${submoduleIndex}`}>
+                                                                    <h5>{submodule.title}</h5>
+
+                                                                    {submodule.lessons.map(lesson => (
+                                                                        <p key={lesson.lessonId}>
+                                                                            {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+                                                                                new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+                                                                                ''
+                                                                            )}
+                                                                        </p>
+                                                                    ))}
+
+                                                                    {submodule.unmatchedCodes.length > 0 && (
+                                                                        <p className="structure-error">
+                                                                            Códigos não encontrados: {submodule.unmatchedCodes.join(', ')}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    ))}
+
+                                                    {structurePreview.lessonsOutsideStructure.length > 0 && (
+                                                        <div>
+                                                            <h4>Aulas que ficaram fora da estrutura</h4>
+
+                                                            {structurePreview.lessonsOutsideStructure.map(lesson => (
+                                                                <p key={lesson.lessonId}>
+                                                                    {lesson.code.replace(/^[A-Za-z]/, '')} — {lesson.currentTitle.replace(
+                                                                        new RegExp(`^#?${lesson.code}\\s*[-–—:]?\\s*`, 'i'),
+                                                                        ''
+                                                                    )}
+                                                                </p>
+                                                            ))}
+                                                        </div>
+                                                    )}
 
                                                 </div>
 
@@ -1155,6 +1331,100 @@ export default function CoursePage() {
                                     </div>
                                 )}
 
+                                {titleCleanupOpen && (
+                                    <div className="structure-editor">
+                                        <h3>Limpar títulos das aulas</h3>
+
+                                        <p>
+                                            Você pode converter os códigos do Telegram, como #A001,
+                                            para números sequenciais, e informar textos adicionais
+                                            que deseja remover dos títulos.
+                                        </p>
+
+                                        <label className="cleanup-option">
+                                            <input
+                                                type="checkbox"
+                                                checked={convertLessonCodes}
+                                                onChange={event => {
+                                                    setConvertLessonCodes(event.target.checked);
+                                                    setTitleCleanupPreview(null);
+                                                    setTitleCleanupError(null);
+                                                }}
+                                            />
+                                            Converter códigos das aulas automaticamente
+                                            (ex.: #F004 → 4)
+                                        </label>
+
+                                        <label htmlFor="texts-to-remove">
+                                            Textos adicionais para remover (um por linha)
+                                        </label>
+
+                                        <textarea
+                                            id="texts-to-remove"
+                                            value={textsToRemove}
+                                            onChange={event => {
+                                                setTextsToRemove(event.target.value);
+                                                setTitleCleanupPreview(null);
+                                                setTitleCleanupError(null);
+                                            }}
+                                            placeholder={`Exemplo:
+                                                Canal XYZ
+                                                Material exclusivo`}
+                                            rows={4}
+                                        />
+
+                                        <button
+                                            type="button"
+                                            onClick={() => void handlePreviewTitleCleanup()}
+                                            disabled={titleCleanupLoading}
+                                        >
+                                            {titleCleanupLoading ? 'Gerando prévia...' : 'Gerar prévia'}
+                                        </button>
+
+                                        {titleCleanupError && (
+                                            <p className="structure-error">{titleCleanupError}</p>
+                                        )}
+
+                                        {titleCleanupPreview && (
+                                            <div className="structure-preview">
+                                                <div className="structure-preview-content">
+                                                    <h3>Prévia da limpeza</h3>
+
+                                                    <p>
+                                                        Aulas que serão alteradas: {titleCleanupPreview.totalFound}
+                                                    </p>
+
+                                                    {titleCleanupPreview.lessons.map(lesson => (
+                                                        <div key={lesson.lessonId}>
+                                                            <p>
+                                                                <strong>Atual:</strong> {lesson.currentTitle}
+                                                            </p>
+                                                            <p>
+                                                                <strong>Novo:</strong> {lesson.proposedTitle}
+                                                            </p>
+                                                            <hr />
+                                                        </div>
+                                                    ))}
+                                                </div>
+
+                                                <button
+                                                    className="structure-confirm-button"
+                                                    type="button"
+                                                    onClick={() => void handleApplyTitleCleanup()}
+                                                    disabled={
+                                                        titleCleanupApplying ||
+                                                        titleCleanupPreview.totalFound === 0
+                                                    }
+                                                >
+                                                    {titleCleanupApplying
+                                                        ? 'Aplicando...'
+                                                        : 'Confirmar limpeza'}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
                                 <section className="course-content">
                                     {course.modules.map(module => (
                                         <ModuleTree
@@ -1170,6 +1440,7 @@ export default function CoursePage() {
                                             onSelectMaterial={(material) => {
                                                 setSelectedMaterial(material);
                                             }}
+                                            onUpdateLessonTitle={handleUpdateLessonTitle}
                                         />
                                     ))}
                                 </section>
