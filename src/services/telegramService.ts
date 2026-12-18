@@ -63,6 +63,20 @@ export interface TelegramStructureApplyResponse {
   message: string;
 }
 
+export interface TelegramLessonTitleCleanupItem {
+  lessonId: number;
+  moduleId: number;
+  currentTitle: string;
+  proposedTitle: string;
+}
+
+export interface TelegramLessonTitleCleanupResponse {
+  courseId: number;
+  totalFound: number;
+  totalChanged: number;
+  lessons: TelegramLessonTitleCleanupItem[];
+}
+
 export async function startTelegram(): Promise<TelegramAuthStatus> {
   const response = await fetch(`${API_URL}/telegram/auth/start`, {
     method: 'POST',
@@ -221,6 +235,62 @@ export async function applyTelegramCourseStructure(
   if (!response.ok) {
     const error = await response.text();
     throw new Error(error || 'Erro ao aplicar a estrutura do curso.');
+  }
+
+  return response.json();
+}
+
+export async function previewTelegramLessonTitles(
+  courseId: number,
+  textsToRemove: string[],
+  convertLessonCodes: boolean
+): Promise<TelegramLessonTitleCleanupResponse> {
+  const response = await fetch(
+    `${API_URL}/telegram/courses/${courseId}/lesson-titles/preview`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        textsToRemove,
+        convertLessonCodes,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(error || 'Erro ao gerar prévia da limpeza dos títulos.');
+  }
+
+  return response.json();
+}
+
+export async function applyTelegramLessonTitles(
+  courseId: number,
+  textsToRemove: string[],
+  convertLessonCodes: boolean
+): Promise<TelegramLessonTitleCleanupResponse> {
+  const response = await fetch(
+    `${API_URL}/telegram/courses/${courseId}/lesson-titles/apply`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        textsToRemove,
+        convertLessonCodes,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(error || 'Erro ao aplicar a limpeza dos títulos.');
   }
 
   return response.json();
