@@ -301,8 +301,10 @@ export default function CoursePage() {
                     return;
                 }
 
-                setResumePosition(progress.positionSeconds);
-                lastSavedPosition.current = progress.positionSeconds;
+                const position = progress.completed ? 0 : progress.positionSeconds;
+
+                setResumePosition(position);
+                lastSavedPosition.current = position;
 
                 setLessonProgress(previous => ({
                     ...previous,
